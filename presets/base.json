@@ -60,6 +60,7 @@
     { "name": "vendor-m5stack", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "m5stack" } },
     { "name": "vendor-makerfabs", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "makerfabs" } },
     { "name": "vendor-seedstudio", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "seedstudio" } },
+    { "name": "vendor-sunton", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "sunton" } },
     { "name": "vendor-ttgo", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "ttgo" } },
     { "name": "vendor-waveshare", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "waveshare" } },
     { "name": "vendor-wirelesstag", "hidden": true, "inherits":"openhasp-base", "cacheVariables":{ "BSP_VENDOR": "wirelesstag" } },

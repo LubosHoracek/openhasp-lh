@@ -1,0 +1,26 @@
+peripherals:
+  # SPI bus shared by the ST7796 display and the XPT2046 touch controller
+  - name: spi_master
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        mosi_io_num: 13
+        miso_io_num: 12
+        sclk_io_num: 14
+        # Must hold one LVGL draw buffer (CONFIG_OPENHASP_LVGL_BUFFER_SIZE / 2)
+        max_transfer_sz: 16384
+
+  - name: ledc_backlight
+    type: ledc
+    role: none
+    config:
+      gpio_num: 27
+      channel: LEDC_CHANNEL_0
+      timer_sel: LEDC_TIMER_0
+      freq_hz: 5000
+      duty: 0
+      duty_resolution: LEDC_TIMER_10_BIT
+      output_invert: false
+      speed_mode: LEDC_LOW_SPEED_MODE

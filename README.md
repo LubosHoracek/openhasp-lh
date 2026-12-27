@@ -25,6 +25,7 @@ Minimal Viable Project for openHASP testing
 - Makerfabs ESP32-S3 Parallel TFT 4.0" (@fvanroie)
 - Wireless-Tag WT32-SC01 Plus (@fvanroie)
 - [ESP32s3 Touch Lcd 7"](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s3_touch_lcd_7/)
+- [Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB](https://esp3d.io/esp3d-tft/version_1x/hardware/esp32/sunton-35-3248/)
 
 ## Contributing
 

@@ -1,0 +1,109 @@
+devices:
+  # ---------------------------------------------------------
+  # ST7796 display, landscape 480x320. The LVGL adapter does not rotate SPI
+  # panels, so the orientation is set in the panel itself.
+  # ---------------------------------------------------------
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: st7796
+    version: default
+
+    dependencies:
+      espressif/esp_lcd_st7796: "^1.4.0"
+
+    config:
+      x_max: 480
+      y_max: 320
+      swap_xy: true
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: true            # No reset GPIO (tied to EN): software reset
+
+      io_spi_config:
+        cs_gpio_num: 15
+        dc_gpio_num: 2
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        bits_per_pixel: 16
+        flags:
+          reset_active_high: false
+
+    peripherals:
+      - spi_name: spi_master
+
+  # ---------------------------------------------------------
+  # XPT2046 resistive touch on the display SPI bus.
+  #
+  # Board Manager has no SPI lcd_touch yet ("sub_type: spi" is reserved), so
+  # this is a custom device; setup_device.c returns the same handle struct as
+  # a regular lcd_touch device.
+  # ---------------------------------------------------------
+  - name: lcd_touch
+    type: custom
+    chip: xpt2046
+    version: default
+
+    dependencies:
+      atanisoft/esp_lcd_touch_xpt2046: "^1.0.6"
+
+    config:
+      cs_gpio_num: 33
+      pclk_hz: 2000000
+      width: 480
+      height: 320
+      # Raw 12-bit ADC values at the edges of the landscape screen.
+      # The panel is mounted turned: the ADC Y axis runs along the screen X axis.
+      raw_y_left: 3727
+      raw_y_right: 362
+      raw_x_top: 479
+      raw_x_bottom: 3578
+
+    peripherals:
+      - name: spi_master
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    version: default
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: littlefs
+    type: littlefs
+    version: 1.0.0
+    sub_type: flash
+    dependencies:
+      joltwallet/littlefs: "^1.14.8"
+    config:
+      vfs_config:
+        base_path: "/littlefs"
+        partition_label: "storage"
+        format_if_mount_failed: true
+        read_only: false
+        dont_mount: false
+        grow_on_mount: true
+
+  - name: lvgl
+    type: custom
+    init_skip: true
+    config:
+      displays:
+        - lcd: display_lcd
+          touch: lcd_touch
+          backlight: lcd_brightness
+          rotation: 0
+    depends_on:
+      - display_lcd
+      - lcd_touch
+      - lcd_brightness

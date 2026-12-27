@@ -1615,6 +1615,36 @@
       }
     },
     {
+      "name": "sunton-esp32-3248s035r",
+      "displayName": "Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB",
+      "description": "    ESP32 without PSRAM, ST7796 SPI display and XPT2046 touch",
+      "binaryDir": "build/sunton-esp32-3248s035r",
+      "cacheVariables": {
+        "SDKCONFIG": "build/sdkconfig.sunton-esp32-3248s035r",
+        "SDKCONFIG_DEFAULTS": "configs/sdkconfig.defaults;configs/sdkconfig.defaults.esp32;configs/psram/sdkconfig.defaults.esp32.none;components/gen_bmgr_codes/board_manager.defaults;configs/partitions/sdkconfig.defaults.4mb",
+        "BSP_VENDOR": "sunton",
+        "IDF_TARGET": "esp32"
+      },
+      "environment": {
+        "FLASH_SIZE": "4mb",
+        "PSRAM_MODE": "none",
+        "CHIP_REVISION": "",
+        "CHIP_FAMILY": "esp32",
+        "BSP_BOARD": "esp32_3248s035r"
+      },
+      "vendor": {
+        "openhasp.com": {
+          "status": "community",
+          "channels": [],
+          "maintainers": [],
+          "testers": [],
+          "support": "maintained",
+          "stage": "development",
+          "sourceFile": "presets/sunton.json"
+        }
+      }
+    },
+    {
       "name": "esp32-c6-touch-amoled-2-06",
       "displayName": "ESP32-C6-Touch-AMOLED-2.06 with SH8601 display and FT6146 or CST820B touch - 16MB",
       "binaryDir": "build/esp32-c6-touch-amoled-2-06",

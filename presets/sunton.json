@@ -1,0 +1,14 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "sunton-esp32-3248s035r",
+      "displayName": "Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB",
+      "description": "ESP32 without PSRAM, ST7796 SPI display and XPT2046 touch",
+      "inherits": ["vendor-sunton","target-esp32","psram-none","flash-4mb","tier-community","stage-dev"],
+      "environment": {
+        "BSP_BOARD": "esp32_3248s035r"
+      }
+    }
+  ]
+}

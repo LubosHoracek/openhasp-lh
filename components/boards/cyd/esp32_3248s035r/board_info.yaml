@@ -1,0 +1,5 @@
+board: esp32_3248s035r
+chip: esp32
+version: "1.0.0"
+description: "Sunton ESP32-3248S035R, 3.5-inch 480x320 ST7796 SPI display with XPT2046 resistive touch"
+manufacturer: "Sunton"

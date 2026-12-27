@@ -8,4 +8,11 @@ config OPENHASP_LVGL_BUFFER_SIZE
         Total internal SRAM budget (in bytes) for LVGL draw buffers per display.
         Halved per buffer when double_buffer is enabled for slow SPI panels.
 
+config OPENHASP_LVGL_TASK_STACK_SIZE
+    int "LVGL task stack size (bytes)"
+    default 24576
+    help
+        Stack of the LVGL task. TTF fonts, charts and calendars need more than
+        the adapter's default of 8 KB. Boards without PSRAM may lower it.
+
 endmenu
