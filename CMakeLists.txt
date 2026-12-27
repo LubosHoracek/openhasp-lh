@@ -6,10 +6,13 @@ foreach(var BSP_VENDOR BSP_BOARD BSP_AMEND)
     endif()
 endforeach()
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-
-# Name bin file from CMAKE_BINARY_DIR
+# Preset name = name of the build directory, also used for the bin file
 get_filename_component(PRESET_NAME "${CMAKE_BINARY_DIR}" NAME)
+
+include(cmake/check_board.cmake)
+check_board_matches_preset("${PRESET_NAME}")
+
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 if(NOT "${PRESET_NAME}" STREQUAL "" AND NOT "${PRESET_NAME}" STREQUAL "build")
     project(openhasp_${PRESET_NAME})
