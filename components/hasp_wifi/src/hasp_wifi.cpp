@@ -485,6 +485,11 @@ bool HaspWifi::isConnected() const
     return connected_;
 }
 
+const char *HaspWifi::apSsid()
+{
+    return AP_SSID;
+}
+
 std::string HaspWifi::getIp() const
 {
     if (!connected_)
@@ -508,38 +513,20 @@ std::string HaspWifi::getIp() const
 // Event handlers
 // ---------------------------------------------------------------------------
 
-static void diag_task(void *)
-{
-    for (int n = 0; n < 5; n++) {
-        esp_err_t e = esp_wifi_scan_start(nullptr, true);
-        uint16_t c = 12;
-        static wifi_ap_record_t r[12];
-        esp_wifi_scan_get_ap_records(&c, r);
-        ESP_LOGW("DIAG", "scan %d: %s, %u APs", n, esp_err_to_name(e), c);
-        for (int i = 0; i < c; i++)
-            ESP_LOGW("DIAG", "  %-14s ch%2d %d dBm", (char *)r[i].ssid, r[i].primary, r[i].rssi);
-    }
-    esp_wifi_connect();
-    while (true) {
-        vTaskDelay(pdMS_TO_TICKS(3000));
-        wifi_ap_record_t a;
-        if (esp_wifi_sta_get_ap_info(&a) == ESP_OK) ESP_LOGW("DIAG", "rssi %d ch%d", a.rssi, a.primary);
-    }
-}
-
 void HaspWifi::wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     auto *self = static_cast<HaspWifi *>(arg);
 
     switch (id) {
         case WIFI_EVENT_STA_START:
-            xTaskCreate(diag_task, "diag", 4096, nullptr, 3, nullptr);
+            esp_wifi_connect();
             break;
 
         case WIFI_EVENT_STA_DISCONNECTED: {
             // Reasons: wifi_err_reason_t, e.g. 200 = beacons lost, 201 = network not found, 15/204 = wrong password
             const auto *event = static_cast<wifi_event_sta_disconnected_t *>(data);
             ESP_LOGW(TAG, "Link lost: reason %u, RSSI %d dBm", (unsigned)event->reason, (int)event->rssi);
+            self->last_failure_ = event->reason;
             self->on_network_down();
             if (!self->started_)
                 break;
@@ -570,6 +557,7 @@ void HaspWifi::ip_event_handler(void *arg, esp_event_base_t base, int32_t id, vo
 void HaspWifi::on_network_up()
 {
     connected_ = true;
+    last_failure_ = 0;
     std::string ip = getIp();
     ESP_LOGI(TAG, "Got IP: %s", ip.c_str());
     esp_event_post(HASP_EVENT, HASP_EVENT_CONNECTED, nullptr, 0, 0);

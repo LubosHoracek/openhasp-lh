@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "mouse_cursor_icon.c"
         "main.cpp"
+        "splash.cpp"
         "board_lvgl.cpp"
     INCLUDE_DIRS "."
     REQUIRES

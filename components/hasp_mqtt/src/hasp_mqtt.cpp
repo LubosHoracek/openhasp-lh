@@ -126,6 +126,14 @@ esp_err_t HaspMqtt::start_backend()
     cfg.buffer.size = 2048;      // Receive buffer
     cfg.buffer.out_size = 1024;  // Transmit buffer
 
+    // The broker publishes "offline" itself when the display disappears without a goodbye
+    lwt_topic_ = "hasp/" + client_id_ + "/LWT";
+    cfg.session.last_will.topic = lwt_topic_.c_str();
+    cfg.session.last_will.msg = "offline";
+    cfg.session.last_will.qos = 1;
+    cfg.session.last_will.retain = true;
+    cfg.session.keepalive = 30;  // s; the broker notices a lost display after 1.5 times this
+
     // Simple URI build if you prefer one field later:
     // cfg.broker.address.uri = "mqtt://host:1883";
 
@@ -181,6 +189,8 @@ esp_err_t HaspMqtt::start()
 esp_err_t HaspMqtt::stop()
 {
     unregister_hasp_handlers();
+    // After a regular disconnect the broker does not send the last will
+    publish(lwt_topic_.c_str(), "offline", 0, true);
     return stop_backend();
 }
 
@@ -305,6 +315,9 @@ void HaspMqtt::on_network_up()
 {
     // MVP: always (re)start client when IP is up
     // Later: gate with ServiceMode KeepAlive / Once / Manual
+    failed_ = false;
+    if (client_)
+        esp_mqtt_client_reconnect(client_);  // started before the network was up: do not wait for its next retry
     start_backend();
 }
 
@@ -477,15 +490,16 @@ void HaspMqtt::subscribe_to_topics()
 void HaspMqtt::on_mqtt_connected()
 {
     connected_ = true;
+    failed_ = false;
     ESP_LOGI(TAG, "MQTT connected");
 
     subscribe_to_topics();  // if you want to subscribe to topics, implement this method
-    // MVP heartbeat
-    publish("hasp/status", "online", 0, true);
+    publish(lwt_topic_.c_str(), "online", 0, true);
 }
 
 void HaspMqtt::on_mqtt_disconnected()
 {
     connected_ = false;
+    failed_ = true;
     ESP_LOGW(TAG, "MQTT disconnected");
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mqtt_client.h"
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -57,6 +58,12 @@ class HaspMqtt : public HaspService {
         return connected_;
     }
 
+    /** The last attempt to reach the broker failed; the client keeps retrying. */
+    bool hasFailed() const
+    {
+        return failed_;
+    }
+
   private:
     ServiceManager &mgr_;
     esp_mqtt_client_handle_t client_ = nullptr;
@@ -67,7 +74,8 @@ class HaspMqtt : public HaspService {
     HaspMessageWriter _writer{ MessageSource::Mqtt, 128 * 1024, 8 * 1024, "MQTT" };
 
     bool started_ = false;
-    bool connected_ = false;
+    std::atomic<bool> connected_{ false };
+    std::atomic<bool> failed_{ false };
     bool handlers_registered_ = false;
 
     std::string host_;
@@ -75,6 +83,7 @@ class HaspMqtt : public HaspService {
     std::string user_;
     std::string password_;
     std::string client_id_;
+    std::string lwt_topic_;  // hasp/<client_id>/LWT: "online" / "offline", retained
 
     esp_event_handler_instance_t hasp_conn_inst_ = nullptr;
     esp_event_handler_instance_t hasp_disc_inst_ = nullptr;

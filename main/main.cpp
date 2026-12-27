@@ -3,7 +3,12 @@
  *
  * SPDX-License-Identifier: MIT
  */
+#include <atomic>
+#include <ctime>
+#include <string>
+
 #include "esp_log.h"
+#include "esp_wifi_types.h"
 #include "nvs_flash.h"
 
 #include "esp_board_device.h"
@@ -17,6 +22,7 @@
 // or the generated / device headers that declare the structs
 
 #include "board_lvgl.hpp"
+#include "splash.hpp"
 #include "esp_lv_adapter.h"
 #include "lvgl.h"
 
@@ -75,18 +81,75 @@ static void lvgl_log_cb(lv_log_level_t level, const char *buf)
     hasp_log_printf_with_tag(log_level, "LVGL", "%s\n", buf);
 }
 
-static void app_ui_init()
+// Copied once the services have started, the LVGL thread then reads them safely
+static std::string configured_ssid;
+static std::string configured_broker;
+static std::atomic<bool> services_started{ false };
+
+/** State of the network for the start-up screen; runs on the LVGL thread. */
+static SplashStatus splash_status()
 {
-    if (esp_lv_adapter_lock(-1) == ESP_OK) {
-        lv_obj_t *scr = lv_screen_active();
-        lv_obj_set_style_bg_color(scr, lv_color_hex(0x00FFFF), 0);
+    using State = SplashState;
+    SplashStatus s;
 
-        lv_obj_t *label = lv_label_create(scr);
-        lv_label_set_text(label, "openHASP + LVGL9");
-        lv_obj_center(label);
-
-        esp_lv_adapter_unlock();
+    if (!services_started) {
+        s.wifi = { State::Busy, "Starting" };
+        s.mqtt = s.time = { State::Waiting, "Waiting for WiFi" };
+        return s;
     }
+
+    const bool wifi_up = wifi.isConnected();
+    const bool mqtt_used = !configured_broker.empty();
+
+    if (wifi_up) {
+        s.wifi = { State::Ok, configured_ssid };
+        s.ip = { State::Ok, wifi.getIp() };
+    } else if (wifi.isApActive()) {
+        s.wifi = { State::Error, std::string("Setup WiFi: ") + HaspWifi::apSsid() };
+        s.ip = { State::Waiting, "http://192.168.4.1" };
+    } else {
+        switch (wifi.lastFailure()) {
+            case 0:
+                s.wifi = { State::Busy, "Connecting to " + configured_ssid };
+                break;
+            case WIFI_REASON_NO_AP_FOUND:
+                s.wifi = { State::Error, configured_ssid + " not found" };
+                break;
+            case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_AUTH_FAIL:
+                s.wifi = { State::Error, "Check the password" };
+                break;
+            default:
+                s.wifi = { State::Error, "Retrying " + configured_ssid };
+                break;
+        }
+    }
+
+    if (!mqtt_used)
+        s.mqtt = { State::Off, "Not configured" };
+    else if (!wifi_up)
+        s.mqtt = { State::Waiting, "Waiting for WiFi" };
+    else if (mqtt.isConnected())
+        s.mqtt = { State::Ok, configured_broker };
+    else if (mqtt.hasFailed())
+        s.mqtt = { State::Error, "No reply: " + configured_broker };
+    else
+        s.mqtt = { State::Busy, "Connecting to " + configured_broker };
+
+    if (time_svc.isSynced()) {
+        const struct tm now = HaspTime::localTime();
+        char buf[32];
+        strftime(buf, sizeof(buf), "%d.%m.%Y %H:%M:%S", &now);
+        s.time = { State::Ok, buf };
+    } else if (wifi_up) {
+        s.time = { State::Busy, "Asking the time server" };
+    } else {
+        s.time = { State::Waiting, "Waiting for WiFi" };
+    }
+
+    s.connected = wifi_up && (!mqtt_used || mqtt.isConnected());
+    return s;
 }
 
 static void board_init()
@@ -159,16 +222,16 @@ extern "C" void app_main()
         mgr.set_defaults(doc.as<JsonObject>());
     }
 
-    app_ui_init();
-
     // The LVGL task is already running (renders asynchronously), so all LVGL API
     // calls from this task must be done under the adapter lock.
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
-        hasp.init();  // initialize fonts, styles, pages
+        splash_show(splash_status);  // covers the display until WiFi and MQTT are connected
+        hasp.init();                 // initialize fonts, styles, pages
         esp_lv_adapter_unlock();
     }
 
     // Build pages from /littlefs/pages.jsonl (e.g. uploaded via FTP); parsed asynchronously by the LVGL timer.
+    // They are built under the start-up screen, so values sent right after connecting find their objects.
     // from_lvfs_file() takes the LVGL lock itself, so it must be called WITHOUT holding it.
     {
         HaspTaskParseContext ctx;
@@ -178,6 +241,14 @@ extern "C" void app_main()
     vTaskDelay(pdMS_TO_TICKS(500));  // debug
 
     mgr.startAll();  // wifi first, then http
+
+    {
+        JsonDocument doc;
+        mgr.get_config(doc.to<JsonObject>());
+        configured_ssid = doc["wifi"]["ssid"] | "";
+        configured_broker = doc["mqtt"]["host"] | "";
+        services_started = true;
+    }
 
     // Wait until we have an IP (simple polling for MVP)
     while (!wifi.isConnected()) {
