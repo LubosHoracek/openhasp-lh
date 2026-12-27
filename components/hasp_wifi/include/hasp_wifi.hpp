@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hasp_service.hpp"
+#include <atomic>
 #include <string>
 #include "esp_event_base.h"
 
@@ -27,8 +28,11 @@ protected:
     void on_network_down() override;
 
 private:
-    bool started_   = false;
-    bool connected_ = false;
+    std::atomic<bool> started_{false};
+    std::atomic<bool> connected_{false};
+    std::atomic<bool> ap_active_{false};        // setup access point is on
+    std::atomic<bool> trial_active_{false};     // new credentials are being tried
+    std::atomic<bool> link_task_running_{false};
 
     std::string ssid_;
     std::string password_;
@@ -41,10 +45,17 @@ private:
                                  int32_t id, void* data);
 
     esp_err_t load_from_nvs();          // fill ssid_/password_/hostname_
-    esp_err_t apply_and_connect();      // set config + connect
+    esp_err_t apply_and_start();        // set config + start the radio
 
-    // New credentials are on trial until they connect once; otherwise the
-    // previous ones are restored, so a typo cannot lock the user out.
+    // Runs only while there is no connection: opens the setup access point when
+    // connecting takes too long and closes it again once the station has an IP.
+    void ensure_link_task();
+    static void link_task(void* arg);
+    esp_err_t start_ap();
+    void stop_ap();
+
+    // Credentials that replace working ones are on trial until they connect once;
+    // otherwise the previous ones are restored.
     void start_trial_if_pending();
     static void trial_task(void* arg);
 };

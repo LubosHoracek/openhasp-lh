@@ -15,6 +15,15 @@
 #include <cstring>
 static const char *TAG = "HASP_WIFI";
 
+// Setup access point, reachable at the ESP-IDF default address 192.168.4.1.
+// It is open; the web interface behind it asks for its own password.
+static constexpr char AP_SSID[] = "ESP32_HASP";
+// The ESP-IDF default region only covers channels 1-11 properly; Europe also uses 12 and 13
+static constexpr char COUNTRY[] = "CZ";
+static constexpr int AP_AFTER_S = 45;            // time without a connection before the AP opens
+static constexpr int AP_RETRY_S = 30;            // station retry interval while the AP is on
+static constexpr int AP_RETRY_CLIENT_S = 120;    // same with a client: each retry disturbs the AP
+
 #if CONFIG_ESP_HOSTED_HOST
 #include "esp_hosted.h"
 #include "esp_hosted_ota.h"
@@ -140,7 +149,8 @@ esp_err_t HaspWifi::set_config(JsonObjectConst obj)
     // Prefer the nested object if it exists.
     JsonObjectConst wifi = obj[name()] | obj;  // fallback to obj itself
 
-    // Keep the working credentials until the new ones have proven themselves
+    // Keep the working credentials until the new ones have proven themselves. Without a
+    // connection there is nothing worth keeping: if the new ones fail, the AP opens again.
     std::string old_ssid, old_password;
     nvs_get_string("ssid", old_ssid);
     nvs_get_string("password", old_password);
@@ -161,7 +171,7 @@ esp_err_t HaspWifi::set_config(JsonObjectConst obj)
     std::string new_ssid, new_password;
     nvs_get_string("ssid", new_ssid);
     nvs_get_string("password", new_password);
-    if (!old_ssid.empty() && (new_ssid != old_ssid || new_password != old_password)) {
+    if (connected_ && !old_ssid.empty() && (new_ssid != old_ssid || new_password != old_password)) {
         bool pending = false;
         nvs_get_bool("trial", pending);
         if (!pending) {  // a pending trial already holds the last working credentials
@@ -220,12 +230,8 @@ esp_err_t HaspWifi::start_backend()
 
     log_memory();
 
-    // Load credentials if we don't have them yet
-    if (ssid_.empty()) {
-        esp_err_t err = load_from_nvs();
-        if (err != ESP_OK)
-            return err;
-    }
+    // Without credentials only the setup access point is started
+    load_from_nvs();
 
     // TCP/IP stack + default event loop (safe to call multiple times)
     ESP_ERROR_CHECK(esp_netif_init());
@@ -261,14 +267,32 @@ esp_err_t HaspWifi::start_backend()
         }
     }
 
-    start_trial_if_pending();
+    // Our own NVS keys are the only place where credentials are kept
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 
-    err = apply_and_connect();
+    // true: follow the country announced by the access point once connected
+    err = esp_wifi_set_country_code(COUNTRY, true);
     if (err != ESP_OK)
-        return err;
+        ESP_LOGW(TAG, "Could not set the WiFi country: %s", esp_err_to_name(err));
 
-    started_ = true;
-    ESP_LOGI(TAG, "WiFi service started, connecting to '%s'", ssid_.c_str());
+    if (ssid_.empty()) {
+        err = start_ap();
+        if (err == ESP_OK)
+            err = esp_wifi_start();
+        if (err != ESP_OK)
+            return err;
+        started_ = true;
+    } else {
+        start_trial_if_pending();
+        started_ = true;  // before the radio starts: the event handler checks it
+        err = apply_and_start();
+        if (err != ESP_OK) {
+            started_ = false;
+            return err;
+        }
+        ensure_link_task();
+        ESP_LOGI(TAG, "WiFi service started, connecting to '%s'", ssid_.c_str());
+    }
 
     log_memory();
     return ESP_OK;
@@ -282,8 +306,11 @@ void HaspWifi::start_trial_if_pending()
 
     ESP_LOGW(TAG, "Trying new WiFi credentials for '%s'", ssid_.c_str());
     // Writes NVS, so the stack must be in internal RAM (xTaskCreate default)
-    if (xTaskCreate(trial_task, "wifi_trial", 4096, this, 3, nullptr) != pdPASS)
+    trial_active_ = true;
+    if (xTaskCreate(trial_task, "wifi_trial", 4096, this, 3, nullptr) != pdPASS) {
+        trial_active_ = false;
         ESP_LOGE(TAG, "Could not start WiFi trial task");
+    }
 }
 
 void HaspWifi::trial_task(void *arg)
@@ -299,6 +326,7 @@ void HaspWifi::trial_task(void *arg)
         self->nvs_set_bool("trial", false);
         self->nvs_erase_key("prev_ssid");
         self->nvs_erase_key("prev_password");
+        self->trial_active_ = false;
     } else {
         std::string ssid, password;
         self->nvs_get_string("prev_ssid", ssid);
@@ -314,16 +342,118 @@ void HaspWifi::trial_task(void *arg)
     vTaskDelete(nullptr);
 }
 
-esp_err_t HaspWifi::apply_and_connect()
+// ---------------------------------------------------------------------------
+// Setup access point
+// ---------------------------------------------------------------------------
+
+esp_err_t HaspWifi::start_ap()
+{
+    if (!esp_netif_get_handle_from_ifkey("WIFI_AP_DEF"))
+        esp_netif_create_default_wifi_ap();
+
+    wifi_config_t conf = {};
+    memcpy(conf.ap.ssid, AP_SSID, sizeof(AP_SSID) - 1);
+    conf.ap.ssid_len = sizeof(AP_SSID) - 1;
+    conf.ap.channel = 1;
+    conf.ap.authmode = WIFI_AUTH_OPEN;
+    conf.ap.max_connection = 4;
+
+    // Set first: from now on the event handler leaves reconnecting to link_task
+    ap_active_ = true;
+    if (started_)
+        esp_wifi_disconnect();  // a permanently scanning station would make the AP unusable
+
+    esp_err_t err = esp_wifi_set_mode(ssid_.empty() ? WIFI_MODE_AP : WIFI_MODE_APSTA);
+    if (err == ESP_OK)
+        err = esp_wifi_set_config(WIFI_IF_AP, &conf);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not open the setup access point: %s", esp_err_to_name(err));
+        stop_ap();
+        return err;
+    }
+
+    ESP_LOGW(TAG, "Setup access point '%s' is open, go to http://192.168.4.1", AP_SSID);
+    log_memory();
+    return ESP_OK;
+}
+
+void HaspWifi::stop_ap()
+{
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    ap_active_ = false;
+    ESP_LOGI(TAG, "Setup access point closed");
+}
+
+void HaspWifi::ensure_link_task()
+{
+    if (link_task_running_.exchange(true))
+        return;
+    if (xTaskCreate(link_task, "wifi_link", 4096, this, 3, nullptr) != pdPASS) {
+        link_task_running_ = false;
+        ESP_LOGE(TAG, "Could not start WiFi link task");
+    }
+}
+
+void HaspWifi::link_task(void *arg)
+{
+    auto *self = static_cast<HaspWifi *>(arg);
+
+    do {
+        int waited = 0;  // seconds since the start or since the last retry
+        while (self->started_ && !self->connected_) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            waited++;
+
+            if (!self->ap_active_) {
+                if (waited >= AP_AFTER_S && !self->trial_active_ && !self->connected_) {
+                    // On failure keep connecting and try the AP again later
+                    if (self->start_ap() != ESP_OK)
+                        esp_wifi_connect();
+                    waited = 0;
+                }
+                continue;
+            }
+
+            wifi_sta_list_t clients = {};
+            esp_wifi_ap_get_sta_list(&clients);
+            if (waited >= (clients.num > 0 ? AP_RETRY_CLIENT_S : AP_RETRY_S)) {
+                esp_wifi_connect();
+                waited = 0;
+            }
+        }
+
+        if (self->started_ && self->ap_active_)
+            self->stop_ap();
+
+        self->link_task_running_ = false;
+        // The connection may have dropped while the AP was being closed
+    } while (self->started_ && !self->connected_ && !self->link_task_running_.exchange(true));
+
+    vTaskDelete(nullptr);
+}
+
+esp_err_t HaspWifi::apply_and_start()
 {
     wifi_config_t conf = {};
     strncpy(reinterpret_cast<char *>(conf.sta.ssid), ssid_.c_str(), sizeof(conf.sta.ssid) - 1);
     strncpy(reinterpret_cast<char *>(conf.sta.password), password_.c_str(), sizeof(conf.sta.password) - 1);
     conf.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    // Several access points can share the SSID: take the strongest, not the first one found
+    conf.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    conf.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &conf));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    return esp_wifi_connect();
+    // 20 MHz is plenty for a display and copes better with interference and a weak signal
+    esp_err_t err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "Could not set the WiFi bandwidth: %s", esp_err_to_name(err));
+
+    // Mains powered: modem sleep would only add latency and lose packets on a weak signal
+    err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "Could not turn off WiFi power save: %s", esp_err_to_name(err));
+
+    return esp_wifi_start();  // WIFI_EVENT_STA_START then connects
 }
 
 esp_err_t HaspWifi::stop_backend()
@@ -331,6 +461,7 @@ esp_err_t HaspWifi::stop_backend()
     if (!started_)
         return ESP_OK;
 
+    started_ = false;  // first, so that link_task ends and nothing reconnects
     esp_wifi_disconnect();
     esp_wifi_stop();
     esp_wifi_deinit();
@@ -338,8 +469,8 @@ esp_err_t HaspWifi::stop_backend()
     // Note: we leave the default event loop and netif alone
     // (other services may still need them)
 
-    started_ = false;
     connected_ = false;
+    ap_active_ = false;
     ESP_LOGI(TAG, "WiFi service stopped");
     return ESP_OK;
 }
@@ -388,8 +519,11 @@ void HaspWifi::wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, 
 
         case WIFI_EVENT_STA_DISCONNECTED:
             self->on_network_down();
-            // Simple auto-reconnect
-            esp_wifi_connect();
+            if (!self->started_)
+                break;
+            self->ensure_link_task();
+            if (!self->ap_active_)  // otherwise link_task reconnects at a slower pace
+                esp_wifi_connect();
             break;
 
         default:

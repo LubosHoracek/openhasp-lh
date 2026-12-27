@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>openHASP</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg:#f4f4f2; --card:#fff; --fg:#222; --dim:#666; --line:#d8d8d4; --accent:#a85f00; --on-accent:#fff; --err:#b3261e; --ok:#1b6e35; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161616; --card:#222; --fg:#e8e6e1; --dim:#a3a19c; --line:#3c3c3a; --accent:#ffac00; --on-accent:#1a1200; --err:#ff8a80; --ok:#7fd69a; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; padding: 16px; max-width: 760px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0 auto 0 0; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  p { margin: 0 0 12px; color: var(--dim); }
+  label { display: block; margin-bottom: 12px; }
+  input:not([type=file], [type=checkbox]) { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input[type=checkbox] { width: 18px; height: 18px; margin: 0 6px 0 0; vertical-align: -3px; accent-color: var(--accent); }
+  button { font: inherit; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #msg { position: sticky; top: 8px; padding: 10px 14px; margin-bottom: 16px; background: var(--card); border: 1px solid currentColor; border-radius: 8px; color: var(--ok); overflow-wrap: anywhere; }
+  #msg.error { color: var(--err); }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+  #drop.over { border-color: var(--accent); }
+  #drop input { max-width: 100%; font: inherit; }
+  progress { width: 100%; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  td:nth-child(2) { text-align: right; white-space: nowrap; padding: 0 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  td:last-child { width: 1px; white-space: nowrap; }
+  td button { padding: 4px 10px; white-space: nowrap; overflow-wrap: normal; }
+  a { color: var(--accent); }
+  #text { display: block; width: 100%; height: 60vh; min-height: 200px; padding: 8px 10px; resize: vertical; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 14px/1.5 ui-monospace, monospace; tab-size: 2; }
+  #position { margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1>openHASP</h1>
+  <button id="restart" hidden>Restart display</button>
+  <button id="logout" hidden>Log out</button>
+</header>
+
+<div id="msg" role="status" hidden></div>
+
+<section id="login" hidden>
+  <h2 id="loginTitle"></h2>
+  <p id="loginHint"></p>
+  <form id="loginForm">
+    <label>Password <input type="password" name="password" required maxlength="64"></label>
+    <label id="repeat">Repeat password <input type="password" name="repeat" maxlength="64" autocomplete="new-password"></label>
+    <button class="main" id="loginButton"></button>
+  </form>
+</section>
+
+<main hidden>
+  <section>
+    <h2>Files</h2>
+    <p>The display builds its screens from <b>pages.jsonl</b> when it starts. Refer to an image as <b>L:/name.png</b>. Restart the display to see your changes.</p>
+    <div id="drop">
+      <label for="pick">Choose files to upload, or drop them here</label>
+      <input type="file" id="pick" multiple>
+      <progress id="bar" max="1" value="0" hidden></progress>
+    </div>
+    <table><tbody id="files"></tbody></table>
+    <p id="space"></p>
+  </section>
+
+  <section id="editor" hidden>
+    <h2 id="editorTitle"></h2>
+    <textarea id="text" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-labelledby="editorTitle"></textarea>
+    <p id="position"></p>
+    <button class="main" id="save">Save</button>
+    <button id="saveRestart">Save and restart</button>
+    <button id="close">Close</button>
+  </section>
+
+  <section>
+    <h2>WiFi</h2>
+    <p>If the display cannot connect, it goes back to the last working network. When that is not available either, it opens its own WiFi <b>ESP32_HASP</b>; join it and go to <b>http://192.168.4.1</b> to change these settings.</p>
+    <form data-service="wifi">
+      <label>Network name (SSID) <input name="ssid" required maxlength="31" autocomplete="off"></label>
+      <label>Password <input type="password" name="password" minlength="8" maxlength="63" placeholder="Leave empty to keep the current one" autocomplete="new-password"></label>
+      <label>Host name <input name="hostname" maxlength="32" pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?" title="Letters, digits and dashes" autocomplete="off"></label>
+      <button class="main">Save and restart</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>MQTT</h2>
+    <form data-service="mqtt">
+      <label>Broker address <input name="host" maxlength="128" autocomplete="off" placeholder="Leave empty to turn MQTT off"></label>
+      <label>Port <input type="number" name="port" min="1" max="65535" required></label>
+      <label>User <input name="user" maxlength="128" autocomplete="off"></label>
+      <label>Password <input type="password" name="password" maxlength="128" placeholder="Leave empty to keep the current one" autocomplete="new-password"></label>
+      <label>Client ID <input name="client_id" required maxlength="64" pattern="[^\/+#]+" title="Without / + #" autocomplete="off"></label>
+      <button class="main">Save and restart</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>FTP</h2>
+    <p>Anyone on your network can log in with user <b>hasp</b> and password <b>hasp</b> and change files. Switch it on only while you need it. The files are in <b>/littlefs</b>.</p>
+    <label><input type="checkbox" id="ftp">Allow FTP access</label>
+  </section>
+
+  <section>
+    <h2>Web password</h2>
+    <form id="passwordForm">
+      <label>Current password <input type="password" name="old" required maxlength="64" autocomplete="current-password"></label>
+      <label>New password <input type="password" name="new" required minlength="8" maxlength="64" autocomplete="new-password"></label>
+      <button class="main">Change password</button>
+    </form>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+let setup = false;
+
+function say(text, error = false) {
+  $("#msg").textContent = text;
+  $("#msg").className = error ? "error" : "";
+  $("#msg").hidden = !text;
+}
+
+async function api(method, path, body) {
+  const options = { method, cache: "no-store" };
+  if (body) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  if (response.status === 401) {
+    showLogin();
+    throw new Error("Please log in again.");
+  }
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+
+// Runs an action with its button disabled and shows any error
+async function run(button, action) {
+  if (button) button.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    say(error instanceof TypeError ? "The display does not respond." : error.message, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function showLogin() {
+  $("main").hidden = $("#logout").hidden = $("#restart").hidden = true;
+  $("#login").hidden = false;
+  $("#loginTitle").textContent = setup ? "Choose a password" : "Log in";
+  $("#loginHint").textContent = setup
+    ? "It protects the settings and files of this display. Use at least 8 characters."
+    : "Enter the web password of this display.";
+  $("#loginButton").textContent = setup ? "Set password" : "Log in";
+  $("#repeat").hidden = !setup;
+  $("#loginForm").password.autocomplete = setup ? "new-password" : "current-password";
+  $("#loginForm").password.focus();
+}
+
+async function showMain() {
+  $("#login").hidden = true;
+  $("main").hidden = $("#logout").hidden = $("#restart").hidden = false;
+  await loadFiles();
+  const config = await (await api("GET", "/api/config")).json();
+  for (const form of document.querySelectorAll("form[data-service]")) {
+    for (const [key, value] of Object.entries(config[form.dataset.service] || {})) {
+      const input = form.elements[key];
+      if (input && key !== "password") input.value = value;
+    }
+  }
+  $("#ftp").checked = config.ftp.enabled;
+}
+
+async function start() {
+  const status = await (await api("GET", "/api/status")).json();
+  setup = status.setup;
+  if (status.auth) await showMain();
+  else showLogin();
+}
+
+async function restart(text) {
+  await api("POST", "/api/restart");
+  say(text + " Restarting…");
+  // Wait for the display to go away and come back
+  await new Promise((done) => setTimeout(done, 4000));
+  for (let i = 0; i < 40; i++) {
+    try {
+      const response = await fetch("/api/status", { signal: AbortSignal.timeout(2000) });
+      if (response.ok) {
+        await start();
+        say("The display is running again. Please log in.");
+        return;
+      }
+    } catch { /* not up yet */ }
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+  say("The display did not come back at this address. It may have a new one.", true);
+}
+
+const kb = (bytes) => bytes < 1024 ? bytes + " B" : Math.round(bytes / 1024).toLocaleString() + " KB";
+
+let freeBytes = 0;
+
+async function loadFiles() {
+  const list = await (await api("GET", "/api/files")).json();
+  $("#files").replaceChildren(...list.files.sort((a, b) => a.name.localeCompare(b.name)).map((file) => {
+    const row = document.createElement("tr");
+    const link = document.createElement("a");
+    link.href = "/api/file?name=" + encodeURIComponent(file.name);
+    link.download = file.name;
+    link.textContent = file.name;
+    const remove = document.createElement("button");
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", "Delete " + file.name);
+    remove.onclick = () => confirm(`Delete ${file.name} from the display?`) && run(remove, async () => {
+      await api("DELETE", link.getAttribute("href"));
+      await loadFiles();
+      say(`${file.name} deleted.`);
+    });
+    row.insertCell().append(link);
+    row.insertCell().append(kb(file.size));
+    const actions = row.insertCell();
+    if (/\.jsonl$/i.test(file.name)) {
+      const edit = document.createElement("button");
+      edit.textContent = "Edit";
+      edit.setAttribute("aria-label", "Edit " + file.name);
+      edit.onclick = () => run(edit, () => openEditor(file.name));
+      actions.append(edit, " ");
+    }
+    actions.append(remove);
+    return row;
+  }));
+  freeBytes = list.total - list.used;
+  $("#space").textContent = `${kb(freeBytes)} free of ${kb(list.total)}`;
+}
+
+// The display accepts plain names only and matches extensions in lower case
+function safeName(name) {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]/g, "_")
+    .replace(/^\.+/, "").replace(/\.[^.]+$/, (extension) => extension.toLowerCase());
+}
+
+// Progressive JPEGs cannot be decoded by the display (SOF2 marker)
+function isProgressive(bytes) {
+  for (let i = 2; i + 4 < bytes.length && bytes[i] === 0xff;) {
+    const marker = bytes[i + 1];
+    if (marker === 0xc2) return true;
+    if (marker === 0xc0 || marker === 0xda) return false;
+    i += 2 + bytes[i + 2] * 256 + bytes[i + 3];
+  }
+  return false;
+}
+
+// Number of the first line that is not valid JSON, 0 when all are
+function badLine(text) {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    try { if (lines[i].trim()) JSON.parse(lines[i]); }
+    catch { return i + 1; }
+  }
+  return 0;
+}
+
+async function problemWith(file, name) {
+  if (/\.jpe?g$/.test(name) && isProgressive(new Uint8Array(await file.arrayBuffer())))
+    return "is a progressive JPEG, which the display cannot show. Save it as a baseline JPEG instead.";
+  if (/\.jsonl$/.test(name)) {
+    const line = badLine(await file.text());
+    if (line) return `has invalid JSON on line ${line}.`;
+  }
+  return "";
+}
+
+// XMLHttpRequest, because fetch cannot report upload progress
+function send(file, name) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", "/api/file?name=" + encodeURIComponent(name));
+    request.upload.onprogress = (event) => { $("#bar").value = event.loaded / (event.total || 1); };
+    request.onload = () => {
+      if (request.status === 200) return resolve();
+      if (request.status === 401) showLogin();
+      reject(new Error(`${name}: ${request.responseText}`));
+    };
+    request.onerror = () => reject(new Error(`${name}: the connection was lost.`));
+    request.send(file);
+  });
+}
+
+async function upload(files) {
+  const done = [];
+  $("#bar").hidden = false;
+  try {
+    for (const file of files) {
+      const name = safeName(file.name);
+      const problem = await problemWith(file, name);
+      if (problem && !confirm(`${name} ${problem}\n\nUpload it anyway?`)) continue;
+      await loadFiles();  // checks the login and the free space before sending anything
+      if (file.size + 65536 > freeBytes) throw new Error(`${name} does not fit: ${kb(freeBytes)} free.`);
+      $("#bar").value = 0;
+      say(`Uploading ${name}…`);
+      await send(file, name);
+      done.push(name);
+    }
+  } finally {
+    $("#bar").hidden = true;
+    $("#pick").value = "";
+  }
+  await loadFiles();
+  say(done.length ? `Uploaded: ${done.join(", ")}. Restart the display to see the changes.` : "Nothing was uploaded.");
+}
+
+// Editor for *.jsonl. A textarea only knows \n, so \r\n is put back when saving.
+const editing = { name: "", saved: "", crlf: false };
+const unsaved = () => editing.name !== "" && $("#text").value !== editing.saved;
+const mayDiscard = () => !unsaved() || confirm(`Discard your changes to ${editing.name}?`);
+
+function showPosition() {
+  const before = $("#text").value.slice(0, $("#text").selectionStart).split("\n");
+  $("#position").textContent = `Line ${before.length}, column ${before.at(-1).length + 1}${unsaved() ? " · not saved" : ""}`;
+}
+
+function goToLine(number) {
+  const lines = $("#text").value.split("\n");
+  const from = lines.slice(0, number - 1).reduce((sum, line) => sum + line.length + 1, 0);
+  $("#text").focus();
+  $("#text").setSelectionRange(from, from + lines[number - 1].length);
+  $("#text").scrollTop = (number - 4) * parseFloat(getComputedStyle($("#text")).lineHeight);
+  $("#text").scrollLeft = 0;
+  showPosition();
+}
+
+async function openEditor(name) {
+  if (!mayDiscard()) return;
+  const bytes = await (await api("GET", "/api/file?name=" + encodeURIComponent(name))).arrayBuffer();
+  let text;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw new Error(`${name} is not UTF-8 text and cannot be edited here.`); }
+  editing.name = name;
+  editing.crlf = text.includes("\r\n");
+  $("#text").value = text;
+  editing.saved = $("#text").value;
+  $("#editorTitle").textContent = "Edit " + name;
+  $("#editor").hidden = false;
+  $("#editor").scrollIntoView();
+  $("#text").focus({ preventScroll: true });
+  $("#text").setSelectionRange(0, 0);
+  $("#text").scrollTop = $("#text").scrollLeft = 0;
+  showPosition();
+  say("");
+}
+
+// Returns false when the user decides to correct an error first
+async function saveEditor() {
+  const { name, crlf } = editing;
+  const text = $("#text").value;
+  const line = badLine(text);
+  if (line && !confirm(`${name} has invalid JSON on line ${line}. The display stops reading the file there.\n\nSave it anyway?`)) {
+    goToLine(line);
+    return false;
+  }
+  const file = new Blob([crlf ? text.replaceAll("\n", "\r\n") : text]);
+  await loadFiles();  // checks the login and the free space before sending anything
+  if (file.size + 65536 > freeBytes) throw new Error(`${name} does not fit: ${kb(freeBytes)} free.`);
+  await send(file, name);
+  editing.saved = text;
+  showPosition();
+  await loadFiles();
+  say(`${name} saved. Restart the display to see the changes.`);
+  return true;
+}
+
+// All three buttons are off while saving, so that two saves never overlap
+const runEditor = (action) => run($("#save"), async () => {
+  $("#saveRestart").disabled = $("#close").disabled = true;
+  try { await action(); }
+  finally { $("#saveRestart").disabled = $("#close").disabled = false; }
+});
+
+$("#save").onclick = () => runEditor(saveEditor);
+$("#saveRestart").onclick = () => runEditor(async () => { if (await saveEditor()) await restart(`${editing.name} saved.`); });
+$("#close").onclick = () => {
+  if (!mayDiscard()) return;
+  editing.name = "";
+  $("#text").value = "";
+  $("#editor").hidden = true;
+};
+$("#text").oninput = $("#text").onkeyup = $("#text").onclick = showPosition;
+$("#text").onkeydown = (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    if (!$("#save").disabled) $("#save").click();
+  }
+};
+window.onbeforeunload = (event) => { if (unsaved()) event.preventDefault(); };
+
+$("#pick").onchange = (event) => run($("#pick"), () => upload([...event.target.files]));
+$("#drop").ondragover = (event) => { event.preventDefault(); $("#drop").classList.add("over"); };
+$("#drop").ondragleave = () => $("#drop").classList.remove("over");
+$("#drop").ondrop = (event) => {
+  event.preventDefault();
+  $("#drop").classList.remove("over");
+  if (!$("#pick").disabled) run($("#pick"), () => upload([...event.dataTransfer.files]));
+};
+
+$("#loginForm").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  run($("#loginButton"), async () => {
+    const password = form.password.value;
+    if (setup && password !== form.repeat.value) throw new Error("The passwords do not match.");
+    await api("POST", setup ? "/api/setup" : "/api/login", { password });
+    setup = false;
+    form.reset();
+    say("");
+    await showMain();
+  });
+};
+
+for (const form of document.querySelectorAll("form[data-service]")) {
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    run(form.querySelector("button"), async () => {
+      const values = Object.fromEntries(new FormData(form));
+      if (!values.password) delete values.password;
+      if (values.port) values.port = Number(values.port);
+      await api("POST", "/api/config", { [form.dataset.service]: values });
+      form.elements.password.value = "";
+      await restart("Settings saved.");
+    });
+  };
+}
+
+$("#ftp").onchange = () => run($("#ftp"), async () => {
+  const enabled = $("#ftp").checked;
+  try {
+    const { ftp } = await (await api("POST", "/api/config", { ftp: { enabled } })).json();
+    $("#ftp").checked = ftp.enabled;
+    if (ftp.enabled !== enabled) throw new Error("The setting could not be saved.");
+    if (ftp.enabled && !ftp.running) throw new Error("FTP is on but could not start. Restart the display.");
+    say(enabled ? "FTP is on." : "FTP is off.");
+  } catch (error) {
+    if (error instanceof TypeError) $("#ftp").checked = !enabled;
+    throw error;
+  }
+});
+
+$("#passwordForm").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  run(form.querySelector("button"), async () => {
+    await api("POST", "/api/password", Object.fromEntries(new FormData(form)));
+    form.reset();
+    say("Password changed.");
+  });
+};
+
+$("#logout").onclick = () => run($("#logout"), async () => {
+  await api("POST", "/api/logout");
+  say("");
+  showLogin();
+});
+$("#restart").onclick = () => confirm("Restart the display now?") && run($("#restart"), () => restart(""));
+
+run(null, start);
+</script>
+</body>
+</html>

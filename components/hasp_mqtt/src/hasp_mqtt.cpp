@@ -149,15 +149,21 @@ esp_err_t HaspMqtt::start_backend()
 
 esp_err_t HaspMqtt::stop_backend()
 {
-    if (!client_) {
-        started_ = false;
+    esp_mqtt_client_handle_t client = nullptr;
+    {
+        // Detach first; don't hold the lock during stop(), which waits for the MQTT task
+        std::lock_guard<std::mutex> lock(client_mutex_);
+        client = client_;
+        client_ = nullptr;
         connected_ = false;
+    }
+    if (!client) {
+        started_ = false;
         return ESP_OK;
     }
 
-    esp_mqtt_client_stop(client_);
-    esp_mqtt_client_destroy(client_);
-    client_ = nullptr;
+    esp_mqtt_client_stop(client);
+    esp_mqtt_client_destroy(client);
     started_ = false;
     connected_ = false;
     ESP_LOGI(TAG, "MQTT client stopped");
@@ -167,6 +173,7 @@ esp_err_t HaspMqtt::stop_backend()
 esp_err_t HaspMqtt::start()
 {
     register_hasp_handlers();
+    start_state_task();
     // For MVP: start when explicitly asked; network policy can call start_backend from on_network_up
     return start_backend();
 }
@@ -188,6 +195,61 @@ esp_err_t HaspMqtt::publish(const char *topic, const char *data, int qos, bool r
         return ESP_ERR_INVALID_STATE;
     int msg_id = esp_mqtt_client_publish(client_, topic, data, 0, qos, retain);
     return (msg_id < 0) ? ESP_FAIL : ESP_OK;
+}
+
+// ---------------------------------------------------------------------------
+// Object events: hasp/<client_id>/state/p1b13 {"event":"up","val":28,"tag":{...}}
+// ---------------------------------------------------------------------------
+
+void HaspMqtt::start_state_task()
+{
+    if (state_task_)
+        return;
+
+    if (!state_queue_)
+        state_queue_ = xQueueCreate(16, sizeof(HaspMessage));
+    if (!state_queue_ || xTaskCreate(&HaspMqtt::state_task, "mqtt_state", 4096, this, 5, &state_task_) != pdPASS) {
+        state_task_ = nullptr;
+        ESP_LOGE(TAG, "Cannot start the state task, object events will not be published");
+        return;
+    }
+    hasp.set_state_handler(&HaspMqtt::on_object_state, this);
+}
+
+/** Called on the LVGL thread: only copies the event into the queue. */
+void HaspMqtt::on_object_state(const char *object, const char *payload, void *user)
+{
+    auto *self = static_cast<HaspMqtt *>(user);
+    if (!self->connected_)
+        return;  // events are not kept for later, a delayed "up" could surprise
+
+    HaspMessage msg{};
+    if (!msg.copy_topic(object) || !msg.copy_msg_txt(payload) || xQueueSend(self->state_queue_, &msg, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Event of %s dropped", object);
+        msg.release();
+    }
+}
+
+void HaspMqtt::state_task(void *arg)
+{
+    auto *self = static_cast<HaspMqtt *>(arg);
+    while (true) {
+        HaspMessage msg{};
+        if (xQueueReceive(self->state_queue_, &msg, portMAX_DELAY) != pdTRUE)
+            continue;
+
+        esp_err_t err;
+        const std::string topic = "hasp/" + self->client_id_ + "/state/" + msg.get_topic();
+        {
+            std::lock_guard<std::mutex> lock(self->client_mutex_);
+            err = self->publish(topic.c_str(), msg.get_msg());
+        }
+        if (err == ESP_OK)
+            ESP_LOGI(TAG, "%s %s", topic.c_str(), msg.get_msg());
+        else
+            ESP_LOGW(TAG, "Publishing to %s failed", topic.c_str());
+        msg.release();
+    }
 }
 
 // ---------------------------------------------------------------------------

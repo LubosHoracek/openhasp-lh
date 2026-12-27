@@ -158,7 +158,7 @@ class HaspParser {
     /**
      * @brief Attempts to dequeue one `HaspMessage` when `_stream_stack` is empty.
      * @param context Parse context associated with the new stream.
-     * @return `true` if a new message frame was pushed, `false` if queue empty or busy.
+     * @return `true` if a message was taken (pushed as a frame or handled directly), `false` if queue empty or busy.
      */
     bool dequeue_next_message(HaspParseContext &ctx);
 

@@ -111,6 +111,173 @@ void action_cb(lv_event_t *e)
     navigate((intptr_t)lv_event_get_user_data(e));
 }
 
+// ---- Object events -> state messages ----
+// "tag" of each object as serialized JSON; it is sent back unchanged with every event
+std::map<lv_obj_t *, std::string> g_tags;
+
+void set_tag(lv_obj_t *obj, JsonVariantConst tag)
+{
+    if (tag.isNull()) {
+        g_tags.erase(obj);
+        return;
+    }
+    std::string s;
+    serializeJson(tag, s);
+    g_tags[obj] = std::move(s);
+}
+
+void send_state(lv_obj_t *obj, const char *event)
+{
+    const char *cls = (const char *)lv_obj_get_user_data(obj);
+    const char *name = lv_obj_get_name(obj);
+    if (!cls || !name)
+        return;
+
+    JsonDocument doc;
+    doc["event"] = event;
+
+    if (!strcmp(cls, "slider")) {
+        doc["val"] = lv_slider_get_value(obj);
+    } else if (!strcmp(cls, "arc")) {
+        doc["val"] = lv_arc_get_value(obj);
+    } else if (!strcmp(cls, "dropdown") || !strcmp(cls, "roller")) {
+        char text[128] = "";
+        if (!strcmp(cls, "dropdown")) {
+            doc["val"] = lv_dropdown_get_selected(obj);
+            lv_dropdown_get_selected_str(obj, text, sizeof(text));
+        } else {
+            doc["val"] = lv_roller_get_selected(obj);
+            lv_roller_get_selected_str(obj, text, sizeof(text));
+        }
+        doc["text"] = text;
+    } else if (!strcmp(cls, "buttonmatrix")) {
+        const uint32_t btn = lv_buttonmatrix_get_selected_button(obj);
+        if (btn != LV_BUTTONMATRIX_BUTTON_NONE) {
+            doc["val"] = btn;
+            doc["text"] = std::string(lv_buttonmatrix_get_button_text(obj, btn));
+        }
+    } else if (lv_obj_has_flag(obj, LV_OBJ_FLAG_CHECKABLE)) {  // checkbox, switch, toggle button
+        doc["val"] = lv_obj_has_state(obj, LV_STATE_CHECKED) ? 1 : 0;
+    }
+
+    auto tag = g_tags.find(obj);
+    if (tag != g_tags.end())
+        doc["tag"] = serialized(tag->second);
+
+    std::string payload;
+    serializeJson(doc, payload);
+    hasp.publish_state(name, payload.c_str());
+}
+
+// Labels and images are not clickable: a clickable one would block page swipes and widgets beneath it.
+// Their events come from listening to the touch input instead, which leaves the touch itself untouched.
+lv_obj_t *g_passive_pressed = nullptr;
+
+bool is_passive(lv_obj_t *obj)
+{
+    // Only objects made from classic records have user data (not e.g. the inner label of a button)
+    const char *cls = (const char *)lv_obj_get_user_data(obj);
+    return cls && !lv_obj_has_flag(obj, LV_OBJ_FLAG_CLICKABLE) &&
+           (!strcmp(cls, "label") || !strcmp(cls, "image") || !strcmp(cls, "animimg"));
+}
+
+// Topmost object at the point that is either clickable or a label/image (cf. lv_indev_search_obj)
+lv_obj_t *search_touched(lv_obj_t *obj, const lv_point_t &point)
+{
+    if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN))
+        return nullptr;
+
+    lv_point_t p = point;
+    lv_obj_transform_point(obj, &p, LV_OBJ_POINT_TRANSFORM_FLAG_INVERSE);
+
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const bool inside = p.x >= area.x1 && p.x <= area.x2 && p.y >= area.y1 && p.y <= area.y2;
+    if (inside || lv_obj_has_flag(obj, LV_OBJ_FLAG_OVERFLOW_VISIBLE)) {
+        for (int32_t i = (int32_t)lv_obj_get_child_count(obj) - 1; i >= 0; i--) {
+            if (lv_obj_t *found = search_touched(lv_obj_get_child(obj, i), p))
+                return found;
+        }
+    }
+    if (lv_obj_hit_test(obj, &p) || (inside && is_passive(obj)))
+        return obj;
+    return nullptr;
+}
+
+void touch_cb(lv_event_t *e)
+{
+    lv_indev_t *indev = (lv_indev_t *)lv_event_get_current_target(e);
+    const lv_event_code_t code = lv_event_get_code(e);
+
+    if (code == LV_EVENT_PRESSED) {
+        g_passive_pressed = nullptr;
+        lv_point_t point;
+        lv_indev_get_point(indev, &point);
+        lv_obj_t *obj = search_touched(lv_layer_top(), point);
+        if (!obj)
+            obj = search_touched(lv_screen_active(), point);
+        if (obj && is_passive(obj) && !lv_obj_has_state(obj, LV_STATE_DISABLED)) {
+            g_passive_pressed = obj;
+            send_state(obj, "down");
+        }
+    } else if (code == LV_EVENT_RELEASED && g_passive_pressed) {
+        lv_obj_t *obj = g_passive_pressed;
+        g_passive_pressed = nullptr;
+        send_state(obj, lv_indev_get_scroll_obj(indev) ? "lost" : "up");
+    }
+}
+
+void listen_to_touch()
+{
+    static bool done = false;
+    if (done)
+        return;
+    for (lv_indev_t *indev = lv_indev_get_next(nullptr); indev; indev = lv_indev_get_next(indev)) {
+        if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER)
+            continue;
+        lv_indev_add_event_cb(indev, touch_cb, LV_EVENT_PRESSED, nullptr);
+        lv_indev_add_event_cb(indev, touch_cb, LV_EVENT_RELEASED, nullptr);
+        done = true;
+    }
+}
+
+// Runs after the widget's own handler, so "up" already carries the new value
+void state_cb(lv_event_t *e)
+{
+    lv_obj_t *obj = (lv_obj_t *)lv_event_get_current_target(e);
+    const lv_event_code_t code = lv_event_get_code(e);
+
+    if (code == LV_EVENT_DELETE) {
+        g_tags.erase(obj);
+        if (g_passive_pressed == obj)
+            g_passive_pressed = nullptr;
+        return;
+    }
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST &&
+        code != LV_EVENT_VALUE_CHANGED)
+        return;
+    if (lv_event_get_target(e) != lv_event_get_current_target(e))
+        return;  // bubbled from a child
+
+    const char *cls = (const char *)lv_obj_get_user_data(obj);
+    if (!cls)
+        return;
+
+    if (code == LV_EVENT_PRESSED) {
+        send_state(obj, "down");
+    } else if (code == LV_EVENT_RELEASED) {
+        // LVGL also sends RELEASED at the end of a page swipe that started on the object: not a click
+        lv_indev_t *indev = lv_indev_active();
+        const bool swiped = indev && lv_indev_get_scroll_obj(indev) && !compat_is_range_widget(cls);
+        send_state(obj, swiped ? "lost" : "up");
+    } else if (code == LV_EVENT_PRESS_LOST) {
+        // The value of a slider stays where the finger left it, so report it as the final one
+        send_state(obj, compat_is_range_widget(cls) ? "up" : "lost");
+    } else if (!strcmp(cls, "dropdown") || !strcmp(cls, "roller") || !strcmp(cls, "buttonmatrix")) {
+        send_state(obj, "changed");  // the selection may change after "up"
+    }
+}
+
 lv_obj_t *get_or_create_page(Hasp &hasp, int num)
 {
     (void)hasp;
@@ -533,6 +700,8 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
         created = true;
         lv_obj_set_name(obj, name);
         lv_obj_set_user_data(obj, (void *)cls);  // canonical class name (static string), used to detect id clashes
+        lv_obj_add_event_cb(obj, state_cb, LV_EVENT_ALL, nullptr);
+        listen_to_touch();
         if (scroll_disabled_for(cls))
             lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
         // Dragging a slider/arc (or swiping inside a tabview) must not also swipe the page
@@ -554,8 +723,9 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
         const char *key = kv.key().c_str();
         JsonVariantConst v = kv.value();
 
+        if (!strcmp(key, "tag")) { set_tag(obj, v); continue; }
         if (!strcmp(key, "obj") || !strcmp(key, "id") || !strcmp(key, "page") || !strcmp(key, "comment") ||
-            !strcmp(key, "action") || !strcmp(key, "tag") || !strcmp(key, "auto_size") ||
+            !strcmp(key, "action") || !strcmp(key, "auto_size") ||
             !strcmp(key, "parent") || !strcmp(key, "tab") || !strcmp(key, "tile"))
             continue;
 
@@ -656,7 +826,8 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
             else if (act == ACT_NEXT) t = LV_SYMBOL_RIGHT;
             else if (act == ACT_HOME) t = LV_SYMBOL_HOME;
         }
-        if (!t.empty() || strcmp(cls, "button") != 0)
+        // An update may clear the text of a button; a new one just doesn't get an empty label
+        if (!t.empty() || !created || strcmp(cls, "button") != 0)
             set_text(cls, obj, t.c_str());
     }
 
@@ -696,5 +867,50 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
     }
 
     ESP_LOGD(TAG, "%s (%s) created/updated", name, cls);
+    return true;
+}
+
+bool hasp_compat_parse_topic(
+    Hasp &hasp, const char *topic, const char *payload, size_t payload_len, HaspParseContext &ctx)
+{
+    static constexpr const char *PREFIX = "/command/";
+    const char *cmd = topic ? strstr(topic, PREFIX) : nullptr;
+    if (!cmd)
+        return false;
+    cmd += strlen(PREFIX);
+
+    unsigned page = 0, id = 0;
+    int consumed = 0;
+    if (sscanf(cmd, "p%3ub%5u.%n", &page, &id, &consumed) != 2 || consumed == 0 || cmd[consumed] == '\0')
+        return false;
+    const char *property = cmd + consumed;
+
+    const std::string value(payload ? payload : "", payload ? payload_len : 0);
+
+    JsonDocument doc;
+    doc["page"] = page;
+    doc["id"] = id;
+
+    // Text stays exactly as received ("25" or "true" is a text too), other properties may be typed
+    bool typed = false;
+    if (strcmp(property, "text") != 0 && strcmp(property, "value_str") != 0 && !value.empty()) {
+        char *end = nullptr;
+        strtod(value.c_str(), &end);
+        const bool is_number = end != value.c_str() && *end == '\0';
+        if (is_number || value == "true" || value == "false" || value[0] == '[' || value[0] == '{') {
+            JsonDocument parsed;
+            if (deserializeJson(parsed, value) == DeserializationError::Ok) {
+                doc[property] = parsed;
+                typed = true;
+            }
+        }
+    }
+    if (!typed)
+        doc[property] = value;
+
+    // The page in the topic must not change the current page of JSONL records that follow
+    lv_obj_t *const saved_page = ctx.current_page;
+    hasp_compat_parse(hasp, doc.as<JsonObjectConst>(), ctx);
+    ctx.current_page = saved_page;
     return true;
 }

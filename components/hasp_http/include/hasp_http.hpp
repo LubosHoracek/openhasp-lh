@@ -17,7 +17,7 @@ class HaspHttp : public HaspService {
   public:
     explicit HaspHttp(ServiceManager &mgr) : mgr_(mgr)
     {
-        mode_ = ServiceMode::KeepAlive;  // default for http
+        mode_ = ServiceMode::OnBoot;  // stays up without a connection, for the WiFi setup access point
 
         esp_event_handler_instance_register(HASP_EVENT,
             HASP_EVENT_CONNECTED,

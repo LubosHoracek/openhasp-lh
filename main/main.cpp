@@ -131,13 +131,12 @@ extern "C" void app_main()
     mgr.add(&ftp);
     mgr.add(&time_svc);
 
-    // First-time credentials (comment out after first run)
+    // The WiFi network is set in the web UI. Without a working one the display opens the
+    // access point ESP32_HASP, with the web UI at http://192.168.4.1
     {
         JsonDocument doc;
-        doc["wifi"]["ssid"] = "YOUR_SSID";
-        doc["wifi"]["password"] = "YOUR_PASSWORD";
         doc["wifi"]["hostname"] = "openhasp";
-        // mgr.set_config(doc.as<JsonObject>());
+    //    mgr.set_defaults(doc.as<JsonObject>());
     }
 
     // First-run defaults only: settings changed later (e.g. in the web UI) are kept
@@ -148,7 +147,7 @@ extern "C" void app_main()
         doc["mqtt"]["user"] = "";
         doc["mqtt"]["password"] = "";
         doc["mqtt"]["client_id"] = "openhasp";
-        mgr.set_defaults(doc.as<JsonObject>());
+    //    mgr.set_defaults(doc.as<JsonObject>());
     }
 
     {

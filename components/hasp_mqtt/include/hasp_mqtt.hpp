@@ -1,7 +1,12 @@
 #pragma once
 
 #include "mqtt_client.h"
+#include <mutex>
 #include <string>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
 
 #include "hasp_event.hpp"
 #include "hasp_service.hpp"
@@ -73,6 +78,15 @@ class HaspMqtt : public HaspService {
 
     esp_event_handler_instance_t hasp_conn_inst_ = nullptr;
     esp_event_handler_instance_t hasp_disc_inst_ = nullptr;
+
+    // Object events are published by a separate task, so a slow network never blocks the LVGL thread
+    QueueHandle_t state_queue_ = nullptr;
+    TaskHandle_t state_task_ = nullptr;
+    std::mutex client_mutex_;  // keeps client_ alive while the state task publishes
+
+    void start_state_task();
+    static void on_object_state(const char *object, const char *payload, void *user);
+    static void state_task(void *arg);
 
     esp_err_t load_from_nvs();
     esp_err_t start_backend();

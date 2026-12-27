@@ -59,7 +59,29 @@ class Hasp {
 
     bool enqueue(HaspMessage &msg);
 
+    /**
+     * @brief Receives object events, e.g. object "p1b13", payload `{"event":"up","val":28,"tag":{...}}`.
+     *
+     * Called on the LVGL thread, so the handler must not block.
+     */
+    using StateHandler = void (*)(const char *object, const char *payload, void *user);
+
+    void set_state_handler(StateHandler handler, void *user)
+    {
+        _state_user = user;
+        _state_handler = handler;
+    }
+
+    void publish_state(const char *object, const char *payload)
+    {
+        if (_state_handler)
+            _state_handler(object, payload, _state_user);
+    }
+
   private:
+    StateHandler _state_handler = nullptr;
+    void *_state_user = nullptr;
+
     friend class HaspParser;
 
     // struct HaspMessage
