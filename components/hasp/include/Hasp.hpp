@@ -78,7 +78,24 @@ class Hasp {
             _state_handler(object, payload, _state_user);
     }
 
+    /**
+     * @brief Handles commands without an object, e.g. topic `hasp/plate/command/page`, payload `2`.
+     *
+     * Called on the LVGL thread. Returns `false` for an unknown command, which is then parsed as JSONL.
+     */
+    using CommandHandler = bool (*)(const char *command, const char *payload, void *user);
+
+    void set_command_handler(CommandHandler handler, void *user)
+    {
+        _command_user = user;
+        _command_handler = handler;
+    }
+
+    bool run_command(const char *topic, const char *payload);
+
   private:
+    CommandHandler _command_handler = nullptr;
+    void *_command_user = nullptr;
     StateHandler _state_handler = nullptr;
     void *_state_user = nullptr;
 

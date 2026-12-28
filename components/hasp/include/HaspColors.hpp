@@ -19,6 +19,8 @@ class HaspColors {
     };
 
     bool fromJson(JsonVariantConst value, lv_color_t &color) const;
+    /** Also takes a RGB565 number as classic openHASP does, e.g. 13891. */
+    bool fromJsonOrRgb565(JsonVariantConst value, lv_color_t &color) const;
     void toJson(lv_color_t color, JsonVariant value) const;
 
   private:

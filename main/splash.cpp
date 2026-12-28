@@ -248,6 +248,11 @@ void timer_cb(lv_timer_t *timer)
 
 }  // namespace
 
+bool splash_active()
+{
+    return g_splash != nullptr;
+}
+
 void splash_show(SplashPoll poll)
 {
     if (g_splash || !poll)

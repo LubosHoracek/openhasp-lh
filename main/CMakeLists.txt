@@ -3,9 +3,14 @@ idf_component_register(
         "mouse_cursor_icon.c"
         "main.cpp"
         "splash.cpp"
+        "backlight.cpp"
+        "ch422g.cpp"
+        "display_power.cpp"
+        "moodlight.cpp"
         "board_lvgl.cpp"
     INCLUDE_DIRS "."
     REQUIRES
+        esp_driver_ledc
         ft_override
         gen_bmgr_codes
         hasp

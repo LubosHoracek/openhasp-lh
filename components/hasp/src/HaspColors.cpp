@@ -80,6 +80,15 @@ bool HaspColors::fromJson(JsonVariantConst value, lv_color_t &color) const
     return true;
 }
 
+bool HaspColors::fromJsonOrRgb565(JsonVariantConst value, lv_color_t &color) const
+{
+    if (!value.is<uint16_t>())
+        return fromJson(value, color);
+    const uint32_t c = value.as<uint16_t>();
+    color = lv_color_make((c >> 11) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31);
+    return true;
+}
+
 void HaspColors::toJson(lv_color_t color, JsonVariant value) const
 {
     char buffer[8];

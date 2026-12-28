@@ -77,11 +77,12 @@ class HaspHttp : public HaspService {
     static esp_err_t password_post_handler(httpd_req_t *req);
     static esp_err_t restart_post_handler(httpd_req_t *req);
 
-    // Files in the root of /littlefs
+    // Files on L: (/littlefs) and S: (/sdcard)
     static esp_err_t files_get_handler(httpd_req_t *req);
     static esp_err_t file_get_handler(httpd_req_t *req);
     static esp_err_t file_put_handler(httpd_req_t *req);
     static esp_err_t file_delete_handler(httpd_req_t *req);
+    static esp_err_t folder_post_handler(httpd_req_t *req);
 
     static esp_err_t create_session(httpd_req_t *req);
     static void clear_session(Session &session);

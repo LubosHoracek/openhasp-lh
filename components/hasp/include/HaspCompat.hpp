@@ -33,3 +33,9 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx);
  */
 bool hasp_compat_parse_topic(
     Hasp &hasp, const char *topic, const char *payload, size_t payload_len, HaspParseContext &ctx);
+
+/** Number of the page on the display, 0 when no numbered page is shown. LVGL thread only. */
+int hasp_compat_active_page();
+
+/** `target` is a page number, `next`, `prev` or `back`. Returns `false` when there is no such page. LVGL thread only. */
+bool hasp_compat_go_to_page(const char *target);

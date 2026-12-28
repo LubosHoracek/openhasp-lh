@@ -3,3 +3,14 @@
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 # Two software draw units each get their own thread; 32 KB of internal RAM per stack is too much here.
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=16384
+# I/O expander: the backlight hangs on output 2 (on/off only), the SD card select on output 4.
+CONFIG_OPENHASP_CH422G=y
+# SD card slot, card select through the expander
+CONFIG_OPENHASP_SDCARD=y
+CONFIG_OPENHASP_SDCARD_SPI_HOST=2
+CONFIG_OPENHASP_SDCARD_MOSI=11
+CONFIG_OPENHASP_SDCARD_MISO=13
+CONFIG_OPENHASP_SDCARD_CLK=12
+CONFIG_OPENHASP_SDCARD_CS=-1
+# *.bin images are loaded into PSRAM once and cached, not read again for every redraw
+CONFIG_LV_BIN_DECODER_RAM_LOAD=y

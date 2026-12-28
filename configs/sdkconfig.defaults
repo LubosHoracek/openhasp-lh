@@ -93,6 +93,12 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 # CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
 
 # ============================================================
+# SD card (FAT)
+# ============================================================
+# File names in the web UI and in "S:/..." image paths are UTF-8
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+
+# ============================================================
 # Bootloader
 # ============================================================
 

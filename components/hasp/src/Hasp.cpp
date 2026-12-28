@@ -292,6 +292,14 @@ bool Hasp::enqueue(HaspMessage &msg)
     return parser.enqueue(msg);
 }
 
+bool Hasp::run_command(const char *topic, const char *payload)
+{
+    static constexpr const char *PREFIX = "/command/";
+    const char *command = topic ? strstr(topic, PREFIX) : nullptr;
+    return command && _command_handler &&
+           _command_handler(command + strlen(PREFIX), payload ? payload : "", _command_user);
+}
+
 /*
 void Hasp::topic(const char *topic, const char *value, int value_len)
 {

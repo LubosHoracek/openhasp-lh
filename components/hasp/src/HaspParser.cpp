@@ -284,7 +284,7 @@ bool HaspParser::push_lvfs_file(const char *path, const char *topic, HaspParseCo
  * @brief Attempts to dequeue one `HaspMessage` when `_stream_stack` is empty.
  * @param ctx Parse context associated with the new stream.
  * @return `true` if a message was taken (pushed as a frame, or handled directly when its topic is
- *         `.../command/pXbY.property`), `false` if queue empty or busy.
+ *         `.../command/pXbY.property` or a command), `false` if queue empty or busy.
  */
 bool HaspParser::dequeue_next_message(HaspParseContext &ctx)
 {
@@ -314,6 +314,12 @@ bool HaspParser::dequeue_next_message(HaspParseContext &ctx)
 
     // "hasp/<plate>/command/p1b8.text": the payload is a plain value, not JSONL
     if (hasp_compat_parse_topic(_parent, msg.get_topic(), msg.get_msg(), msg.get_msg_size(), ctx)) {
+        msg.release();
+        return true;
+    }
+
+    // "hasp/<plate>/command/page" and other commands for the display itself
+    if (_parent.run_command(msg.get_topic(), msg.get_msg())) {
         msg.release();
         return true;
     }

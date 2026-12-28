@@ -32,3 +32,6 @@ using SplashPoll = SplashStatus (*)();
  * Touch is off meanwhile. Call with the LVGL lock held.
  */
 void splash_show(SplashPoll poll);
+
+/** True until the start-up screen has closed. Call on the LVGL thread. */
+bool splash_active();

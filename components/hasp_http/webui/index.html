@@ -33,6 +33,12 @@
   td { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   td:nth-child(2) { text-align: right; white-space: nowrap; padding: 0 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
   td:last-child { width: 1px; white-space: nowrap; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .bar button { padding: 4px 10px; }
+  .bar button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  #where { margin-right: auto; overflow-wrap: anywhere; }
+  button.link { padding: 0; border: 0; color: var(--accent); text-align: left; text-decoration: underline; }
   td button { padding: 4px 10px; white-space: nowrap; overflow-wrap: normal; }
   a { color: var(--accent); }
   #text { display: block; width: 100%; height: 60vh; min-height: 200px; padding: 8px 10px; resize: vertical; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 14px/1.5 ui-monospace, monospace; tab-size: 2; }
@@ -61,14 +67,29 @@
 <main hidden>
   <section>
     <h2>Files</h2>
-    <p>The display builds its screens from <b>pages.jsonl</b> when it starts. Refer to an image as <b>L:/name.png</b>. Restart the display to see your changes.</p>
-    <div id="drop">
-      <label for="pick">Choose files to upload, or drop them here</label>
-      <input type="file" id="pick" multiple>
-      <progress id="bar" max="1" value="0" hidden></progress>
-    </div>
-    <table><tbody id="files"></tbody></table>
-    <p id="space"></p>
+    <p>The display builds its screens from <b>L:/pages.jsonl</b> when it starts. Refer to an image by its full path, for example <b id="example">L:/name.png</b>. Restart the display to see your changes.</p>
+    <fieldset id="browser" aria-label="File browser">
+      <div class="bar" id="drives" hidden>
+        <button data-drive="L:/">Internal memory (L:)</button>
+        <button data-drive="S:/">SD card (S:)</button>
+      </div>
+      <div class="bar">
+        <span id="where"></span>
+        <button id="refresh">Refresh</button>
+        <button id="newFolder">New folder</button>
+      </div>
+      <p id="problem" hidden></p>
+      <div id="content">
+        <div id="drop">
+          <label for="pick">Choose files to upload, or drop them here</label>
+          <input type="file" id="pick" multiple>
+          <progress id="bar" max="1" value="0" hidden></progress>
+        </div>
+        <label><input type="checkbox" id="convert" checked>Convert pictures this display could not show (too large, progressive JPEG, WebP, GIF) to <b>.bin</b></label>
+        <table><tbody id="files"></tbody></table>
+        <p id="space"></p>
+      </div>
+    </fieldset>
   </section>
 
   <section id="editor" hidden>
@@ -78,6 +99,18 @@
     <button class="main" id="save">Save</button>
     <button id="saveRestart">Save and restart</button>
     <button id="close">Close</button>
+  </section>
+
+  <section id="display">
+    <h2>Display</h2>
+    <p>Times count from the last touch. Enter 0 to turn a step off. Touching the dark display only lights it up.</p>
+    <form data-service="display" data-live>
+      <label class="dimmable">Brightness (1–255) <input type="number" name="brightness" min="1" max="255" required></label>
+      <label class="dimmable">Dim after (seconds) <input type="number" name="dim_after" min="0" max="86400" required></label>
+      <label class="dimmable">Dimmed brightness (1–255) <input type="number" name="dim_level" min="1" max="255" required></label>
+      <label>Switch off after (seconds) <input type="number" name="off_after" min="0" max="86400" required></label>
+      <button class="main">Save</button>
+    </form>
   </section>
 
   <section>
@@ -123,6 +156,7 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
 let setup = false;
+let display = { width: 0, height: 0, psram: true };
 
 function say(text, error = false) {
   $("#msg").textContent = text;
@@ -173,7 +207,6 @@ function showLogin() {
 async function showMain() {
   $("#login").hidden = true;
   $("main").hidden = $("#logout").hidden = $("#restart").hidden = false;
-  await loadFiles();
   const config = await (await api("GET", "/api/config")).json();
   for (const form of document.querySelectorAll("form[data-service]")) {
     for (const [key, value] of Object.entries(config[form.dataset.service] || {})) {
@@ -182,6 +215,10 @@ async function showMain() {
     }
   }
   $("#ftp").checked = config.ftp.enabled;
+  display = config.display;
+  $("#display").hidden = !config.display.switchable;
+  for (const label of document.querySelectorAll(".dimmable")) label.hidden = !config.display.dimmable;
+  await loadFiles();
 }
 
 async function start() {
@@ -210,41 +247,108 @@ async function restart(text) {
   say("The display did not come back at this address. It may have a new one.", true);
 }
 
-const kb = (bytes) => bytes < 1024 ? bytes + " B" : Math.round(bytes / 1024).toLocaleString() + " KB";
+function size(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024, unit = 0;
+  while (value >= 10000 && unit < 2) { value /= 1024; unit++; }
+  return Math.round(value).toLocaleString() + " " + units[unit];
+}
 
-let freeBytes = 0;
+// Paths look like in pages.jsonl: "L:/pages.jsonl", "S:/images/photo.jpg". Folders end with a slash.
+let here = "L:/";
+const baseName = (path) => path.replace(/\/$/, "").split("/").pop();
+const folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+const fileUrl = (path) => "/api/file?path=" + encodeURIComponent(path);
 
-async function loadFiles() {
-  const list = await (await api("GET", "/api/files")).json();
-  $("#files").replaceChildren(...list.files.sort((a, b) => a.name.localeCompare(b.name)).map((file) => {
-    const row = document.createElement("tr");
-    const link = document.createElement("a");
-    link.href = "/api/file?name=" + encodeURIComponent(file.name);
-    link.download = file.name;
-    link.textContent = file.name;
-    const remove = document.createElement("button");
-    remove.textContent = "Delete";
-    remove.setAttribute("aria-label", "Delete " + file.name);
-    remove.onclick = () => confirm(`Delete ${file.name} from the display?`) && run(remove, async () => {
-      await api("DELETE", link.getAttribute("href"));
-      await loadFiles();
-      say(`${file.name} deleted.`);
-    });
+async function list(folder) {
+  const path = folder.length > 3 ? folder.slice(0, -1) : folder;
+  return (await api("GET", "/api/files?path=" + encodeURIComponent(path))).json();
+}
+
+function element(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+// While one of these actions runs, the whole file browser is disabled
+const browse = (action) => run($("#browser"), action);
+
+function goTo(folder) {
+  return browse(async () => {
+    say("");
+    await loadFiles(folder);
+  });
+}
+
+// "S:/ images / holiday": every part but the last one leads there
+function showWhere() {
+  const parts = here.slice(3).split("/").filter(Boolean);
+  const nodes = [];
+  parts.unshift(here.slice(0, 3));
+  parts.forEach((part, i) => {
+    if (i > 1) nodes.push("/");
+    if (i === parts.length - 1) return nodes.push(element("b", part));
+    const link = element("button", part, "link");
+    const target = parts[0] + parts.slice(1, i + 1).map((name) => name + "/").join("");
+    link.onclick = () => goTo(target);
+    nodes.push(link);
+  });
+  $("#where").replaceChildren(...nodes);
+  for (const button of document.querySelectorAll("[data-drive]"))
+    button.setAttribute("aria-pressed", button.dataset.drive === here.slice(0, 3));
+}
+
+function fileRow(file) {
+  const path = here + file.name;
+  const row = document.createElement("tr");
+  const actions = [];
+  const addAction = (label, onclick) => {
+    const button = element("button", label);
+    button.setAttribute("aria-label", `${label} ${file.name}`);
+    button.onclick = onclick;
+    actions.push(button, " ");
+  };
+
+  if (file.folder) {
+    const link = element("button", file.name + "/", "link");
+    link.onclick = () => goTo(path + "/");
     row.insertCell().append(link);
-    row.insertCell().append(kb(file.size));
-    const actions = row.insertCell();
-    if (/\.jsonl$/i.test(file.name)) {
-      const edit = document.createElement("button");
-      edit.textContent = "Edit";
-      edit.setAttribute("aria-label", "Edit " + file.name);
-      edit.onclick = () => run(edit, () => openEditor(file.name));
-      actions.append(edit, " ");
-    }
-    actions.append(remove);
-    return row;
+    row.insertCell();
+  } else {
+    const link = element("a", file.name);
+    link.href = fileUrl(path);
+    link.download = file.name;
+    row.insertCell().append(link);
+    row.insertCell().append(size(file.size));
+    if (/\.jsonl$/i.test(file.name)) addAction("Edit", () => browse(() => openEditor(path)));
+    if (PICTURE.test(file.name)) addAction("Convert", () => browse(() => convertStored(path)));
+  }
+  addAction("Delete", () => confirm(`Delete ${path} from the display?`) && browse(async () => {
+    await api("DELETE", fileUrl(path));
+    await loadFiles();
+    say(`${path} deleted.`);
   }));
-  freeBytes = list.total - list.used;
-  $("#space").textContent = `${kb(freeBytes)} free of ${kb(list.total)}`;
+  row.insertCell().append(...actions);
+  return row;
+}
+
+async function loadFiles(folder = here) {
+  const result = await list(folder);
+  here = folder;
+  showWhere();
+  $("#drives").hidden = !result.sd;
+  $("#example").textContent = result.sd ? "S:/images/name.jpg" : "L:/name.png";
+  $("#problem").textContent = result.problem || "";
+  $("#problem").hidden = !result.problem;
+  $("#content").hidden = $("#newFolder").hidden = !!result.problem;
+  if (result.problem) return;
+  result.files.sort((a, b) => !!b.folder - !!a.folder || a.name.localeCompare(b.name));
+  $("#files").replaceChildren(...result.files.map(fileRow));
+  $("#space").textContent = `${size(result.total - result.used)} free of ${size(result.total)}`
+    + (result.more ? `. Only the first ${result.files.length} files are listed.` : "");
 }
 
 // The display accepts plain names only and matches extensions in lower case
@@ -274,9 +378,67 @@ function badLine(text) {
   return 0;
 }
 
+const PICTURE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+async function openPicture(blob, name) {
+  try { return await createImageBitmap(blob); }
+  catch { throw new Error(`${name} is not a picture this browser can read.`); }
+}
+
+// Can the display show this picture as it is? Decoded PNGs take 4 bytes per pixel, JPEGs 2.
+async function mustConvert(file, name) {
+  if (/\.(webp|gif)$/.test(name)) return true;
+  if (!/\.(png|jpe?g)$/.test(name)) return false;
+  const picture = await openPicture(file, name);
+  const { width, height } = picture;
+  picture.close();
+  if (width > display.width || height > display.height) return true;
+  if (!display.psram && width * height * (/\.png$/.test(name) ? 4 : 2) > 40000) return true;
+  return /\.jpe?g$/.test(name) && isProgressive(new Uint8Array(await file.arrayBuffer()));
+}
+
+// LVGL 9 image file: RGB565, with an 8 bit alpha plane behind it when there is any transparency.
+// The display reads it line by line, so it needs hardly any memory. Larger pictures are scaled down to fit.
+async function toBin(blob, name) {
+  const picture = await openPicture(blob, name);
+  const scale = Math.min(1, display.width / picture.width, display.height / picture.height);
+  const width = Math.max(1, Math.round(picture.width * scale));
+  const height = Math.max(1, Math.round(picture.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.imageSmoothingQuality = "high";
+  context.drawImage(picture, 0, 0, width, height);
+  picture.close();
+  const pixels = context.getImageData(0, 0, width, height).data;
+
+  const count = width * height;
+  let transparent = false;
+  for (let i = 0; i < count && !transparent; i++) transparent = pixels[i * 4 + 3] < 255;
+
+  const HEADER = 12;
+  const bytes = new Uint8Array(HEADER + count * (transparent ? 3 : 2));
+  const view = new DataView(bytes.buffer);
+  view.setUint8(0, 0x19);                       // magic
+  view.setUint8(1, transparent ? 0x14 : 0x12);  // RGB565A8 or RGB565
+  view.setUint16(4, width, true);
+  view.setUint16(6, height, true);
+  view.setUint16(8, width * 2, true);           // bytes per line
+  const to = (value, max) => Math.round(value * max / 255);
+  for (let i = 0; i < count; i++) {
+    const [r, g, b] = [pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]];
+    view.setUint16(HEADER + i * 2, to(r, 31) << 11 | to(g, 63) << 5 | to(b, 31), true);
+    if (transparent) bytes[HEADER + count * 2 + i] = pixels[i * 4 + 3];
+  }
+  return new Blob([bytes]);
+}
+
+const binName = (name) => name.replace(/\.[^.]+$/, "") + ".bin";
+
 async function problemWith(file, name) {
   if (/\.jpe?g$/.test(name) && isProgressive(new Uint8Array(await file.arrayBuffer())))
-    return "is a progressive JPEG, which the display cannot show. Save it as a baseline JPEG instead.";
+    return "is a progressive JPEG, which the display cannot show.";
   if (/\.jsonl$/.test(name)) {
     const line = badLine(await file.text());
     if (line) return `has invalid JSON on line ${line}.`;
@@ -285,42 +447,77 @@ async function problemWith(file, name) {
 }
 
 // XMLHttpRequest, because fetch cannot report upload progress
-function send(file, name) {
+function send(file, path) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("PUT", "/api/file?name=" + encodeURIComponent(name));
+    request.open("PUT", fileUrl(path));
     request.upload.onprogress = (event) => { $("#bar").value = event.loaded / (event.total || 1); };
     request.onload = () => {
       if (request.status === 200) return resolve();
       if (request.status === 401) showLogin();
-      reject(new Error(`${name}: ${request.responseText}`));
+      reject(new Error(`${path}: ${request.responseText}`));
     };
-    request.onerror = () => reject(new Error(`${name}: the connection was lost.`));
+    request.onerror = () => reject(new Error(`${path}: the connection was lost.`));
     request.send(file);
   });
 }
 
+// Checks the login, the card and the free space before sending anything
+async function store(file, path) {
+  const { problem, total, used } = await list(folderOf(path));
+  if (problem) throw new Error(problem);
+  if (file.size + 65536 > total - used) throw new Error(`${path} does not fit: ${size(total - used)} free.`);
+  $("#bar").value = 0;
+  await send(file, path);
+}
+
 async function upload(files) {
+  const folder = here;
   const done = [];
   $("#bar").hidden = false;
   try {
-    for (const file of files) {
-      const name = safeName(file.name);
-      const problem = await problemWith(file, name);
-      if (problem && !confirm(`${name} ${problem}\n\nUpload it anyway?`)) continue;
-      await loadFiles();  // checks the login and the free space before sending anything
-      if (file.size + 65536 > freeBytes) throw new Error(`${name} does not fit: ${kb(freeBytes)} free.`);
-      $("#bar").value = 0;
+    for (let file of files) {
+      let name = safeName(file.name);
+      if ($("#convert").checked && await mustConvert(file, name)) {
+        say(`Converting ${name}…`);
+        file = await toBin(file, name);
+        name = binName(name);
+      } else {
+        const problem = await problemWith(file, name);
+        if (problem && !confirm(`${name} ${problem}\n\nUpload it anyway?`)) continue;
+      }
       say(`Uploading ${name}…`);
-      await send(file, name);
-      done.push(name);
+      await store(file, folder + name);
+      done.push(folder + name);
     }
   } finally {
     $("#bar").hidden = true;
     $("#pick").value = "";
+    if (done.length) await loadFiles();
   }
-  await loadFiles();
   say(done.length ? `Uploaded: ${done.join(", ")}. Restart the display to see the changes.` : "Nothing was uploaded.");
+}
+
+// Converts a picture that is already on the display, e.g. copied to the card in a computer
+async function convertStored(path) {
+  const target = folderOf(path) + safeName(binName(baseName(path)));
+  const { files = [] } = await list(folderOf(path));
+  if (files.some((file) => file.name.toLowerCase() === baseName(target).toLowerCase()) && !confirm(`Replace ${target}?`)) return;
+  say(`Converting ${path}…`);
+  const blob = await (await api("GET", fileUrl(path))).blob();
+  await store(await toBin(blob, path), target);
+  await loadFiles();
+  say(`Created ${target}. Use this path in pages.jsonl.`);
+}
+
+async function createFolder() {
+  const typed = prompt(`Name of the new folder in ${here}`);
+  if (!typed) return;
+  const name = safeName(typed.trim());
+  if (!name) throw new Error("This name cannot be used.");
+  await api("POST", "/api/folder?path=" + encodeURIComponent(here + name));
+  await loadFiles(`${here}${name}/`);
+  say(`${here} created.`);
 }
 
 // Editor for *.jsonl. A textarea only knows \n, so \r\n is put back when saving.
@@ -345,7 +542,7 @@ function goToLine(number) {
 
 async function openEditor(name) {
   if (!mayDiscard()) return;
-  const bytes = await (await api("GET", "/api/file?name=" + encodeURIComponent(name))).arrayBuffer();
+  const bytes = await (await api("GET", fileUrl(name))).arrayBuffer();
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new Error(`${name} is not UTF-8 text and cannot be edited here.`); }
@@ -373,9 +570,7 @@ async function saveEditor() {
     return false;
   }
   const file = new Blob([crlf ? text.replaceAll("\n", "\r\n") : text]);
-  await loadFiles();  // checks the login and the free space before sending anything
-  if (file.size + 65536 > freeBytes) throw new Error(`${name} does not fit: ${kb(freeBytes)} free.`);
-  await send(file, name);
+  await store(file, name);
   editing.saved = text;
   showPosition();
   await loadFiles();
@@ -407,14 +602,21 @@ $("#text").onkeydown = (event) => {
 };
 window.onbeforeunload = (event) => { if (unsaved()) event.preventDefault(); };
 
-$("#pick").onchange = (event) => run($("#pick"), () => upload([...event.target.files]));
+$("#pick").onchange = (event) => {
+  const files = [...event.target.files];
+  browse(() => upload(files));
+};
 $("#drop").ondragover = (event) => { event.preventDefault(); $("#drop").classList.add("over"); };
 $("#drop").ondragleave = () => $("#drop").classList.remove("over");
 $("#drop").ondrop = (event) => {
   event.preventDefault();
   $("#drop").classList.remove("over");
-  if (!$("#pick").disabled) run($("#pick"), () => upload([...event.dataTransfer.files]));
+  const files = [...event.dataTransfer.files];
+  if (!$("#browser").disabled) browse(() => upload(files));
 };
+$("#refresh").onclick = () => goTo(here);
+$("#newFolder").onclick = () => browse(createFolder);
+for (const button of document.querySelectorAll("[data-drive]")) button.onclick = () => goTo(button.dataset.drive);
 
 $("#loginForm").onsubmit = (event) => {
   event.preventDefault();
@@ -436,8 +638,9 @@ for (const form of document.querySelectorAll("form[data-service]")) {
     run(form.querySelector("button"), async () => {
       const values = Object.fromEntries(new FormData(form));
       if (!values.password) delete values.password;
-      if (values.port) values.port = Number(values.port);
+      for (const input of form.querySelectorAll("input[type=number]")) values[input.name] = Number(input.value);
       await api("POST", "/api/config", { [form.dataset.service]: values });
+      if ("live" in form.dataset) return say("Settings saved.");
       form.elements.password.value = "";
       await restart("Settings saved.");
     });

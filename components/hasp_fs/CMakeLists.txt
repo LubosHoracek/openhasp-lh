@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS 
         "src/hasp_fs.cpp"
+        "src/hasp_sd.cpp"
         "src/lv_fs_esp_vfs.c"
     INCLUDE_DIRS 
         "include"
@@ -8,4 +9,9 @@ idf_component_register(
         joltwallet__littlefs
         fatfs
         lvgl__lvgl
+    PRIV_REQUIRES
+        esp_driver_gpio
+        esp_driver_sdspi
+        esp_driver_spi
+        sdmmc
 )

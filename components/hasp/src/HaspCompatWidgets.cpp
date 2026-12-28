@@ -1,5 +1,6 @@
 #include "HaspCompatWidgets.hpp"
 #include "Hasp.hpp"
+#include "HaspColorPicker.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -241,6 +242,27 @@ void setup_led(Hasp &hasp, lv_obj_t *obj, JsonObjectConst j)
     if (!j["val"].isNull()) {
         if (j["val"].as<int>()) lv_led_on(obj);
         else lv_led_off(obj);
+    }
+}
+
+void setup_cpicker(Hasp &hasp, lv_obj_t *obj, JsonObjectConst j)
+{
+    const char *m = jstr(j, "mode");
+    if (streq(m, "hue")) color_picker_set_mode(obj, ColorPickerMode::Hue);
+    else if (streq(m, "saturation")) color_picker_set_mode(obj, ColorPickerMode::Saturation);
+    else if (streq(m, "value")) color_picker_set_mode(obj, ColorPickerMode::Value);
+    if (!j["mode_fixed"].isNull()) color_picker_set_mode_fixed(obj, j["mode_fixed"].as<bool>());
+    if (!j["scale_width"].isNull()) color_picker_set_scale_width(obj, j["scale_width"].as<int>());
+    if (!j["pad_inner"].isNull()) color_picker_set_pad_inner(obj, j["pad_inner"].as<int>());
+
+    JsonVariantConst v = j["color"];
+    if (v.isNull() || color_picker_is_dragged(obj))
+        return;  // e.g. a home automation echoing the color back must not pull the knob from the finger
+    lv_color_t color;
+    if (hasp.colors.fromJsonOrRgb565(v, color)) {  // classic openHASP also takes a number
+        color_picker_set_color(obj, color);
+    } else {
+        ESP_LOGW(TAG, "%s: invalid color (use a name, #RGB, #RRGGBB or a RGB565 number)", lv_obj_get_name(obj));
     }
 }
 
@@ -633,6 +655,7 @@ const char *compat_class_name(const char *obj)
         {"imagebutton", "imagebutton"}, {"animimg", "animimg"}, {"canvas", "canvas"}, {"dropdown", "dropdown"},
         {"roller", "roller"}, {"textarea", "textarea"}, {"ta", "textarea"}, {"obj", "object"}, {"object", "object"},
         {"container", "object"}, {"spinner", "spinner"}, {"spinbox", "spinbox"}, {"led", "led"}, {"line", "line"},
+        {"cpicker", "cpicker"},
         {"chart", "chart"}, {"scale", "scale"}, {"calendar", "calendar"}, {"keyboard", "keyboard"},
         {"kb", "keyboard"}, {"list", "list"}, {"menu", "menu"}, {"msgbox", "msgbox"}, {"spangroup", "spangroup"},
         {"span", "spangroup"}, {"table", "table"}, {"tabview", "tabview"}, {"tileview", "tileview"},
@@ -665,6 +688,7 @@ lv_obj_t *compat_create_widget(const char *cls, lv_obj_t *p)
     if (!strcmp(cls, "spinner")) return lv_spinner_create(p);
     if (!strcmp(cls, "spinbox")) return lv_spinbox_create(p);
     if (!strcmp(cls, "led")) return lv_led_create(p);
+    if (!strcmp(cls, "cpicker")) return color_picker_create(p);
     if (!strcmp(cls, "line")) return lv_line_create(p);
     if (!strcmp(cls, "chart")) return lv_chart_create(p);
     if (!strcmp(cls, "scale")) return lv_scale_create(p);
@@ -684,7 +708,7 @@ lv_obj_t *compat_create_widget(const char *cls, lv_obj_t *p)
 
 bool compat_is_range_widget(const char *cls)
 {
-    return streq(cls, "slider") || streq(cls, "bar") || streq(cls, "arc");
+    return streq(cls, "slider") || streq(cls, "bar") || streq(cls, "arc") || streq(cls, "cpicker");
 }
 
 // Child of a container widget: tab (tabview), tile (tileview), content area (win / msgbox)
@@ -717,6 +741,7 @@ void compat_setup_widget(
     Hasp &hasp, const char *cls, lv_obj_t *obj, JsonObjectConst j, lv_obj_t *page, int page_id, bool created)
 {
     if (streq(cls, "label")) setup_label(hasp, obj, j);
+    else if (streq(cls, "cpicker")) setup_cpicker(hasp, obj, j);
     else if (compat_is_range_widget(cls)) setup_range_widgets(hasp, cls, obj, j);
     else if (streq(cls, "arclabel")) setup_arclabel(hasp, obj, j);
     else if (streq(cls, "roller")) setup_roller(hasp, obj, j, created);

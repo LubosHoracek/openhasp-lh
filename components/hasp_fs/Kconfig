@@ -1,0 +1,42 @@
+menu "openHASP SD Card"
+
+config OPENHASP_SDCARD
+    bool "SD card slot on an SPI bus"
+    default n
+    help
+        Mounts a FAT32 card on /sdcard, which LVGL sees as drive S:. Leave this
+        off when the Board Manager configuration already has an "fs_fat" device.
+
+if OPENHASP_SDCARD
+
+config OPENHASP_SDCARD_SPI_HOST
+    int "SPI host (2 or 3)"
+    range 2 3
+    default 2
+
+config OPENHASP_SDCARD_MOSI
+    int "MOSI GPIO"
+    default 11
+
+config OPENHASP_SDCARD_MISO
+    int "MISO GPIO"
+    default 13
+
+config OPENHASP_SDCARD_CLK
+    int "CLK GPIO"
+    default 12
+
+config OPENHASP_SDCARD_CS
+    int "CS GPIO"
+    default 10
+    help
+        -1 when the card select is not a GPIO, e.g. on an I/O expander. The
+        card must then be alone on its SPI bus.
+
+config OPENHASP_SDCARD_FREQ_KHZ
+    int "Clock (kHz)"
+    default 20000
+
+endif
+
+endmenu

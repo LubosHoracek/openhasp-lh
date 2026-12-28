@@ -8,13 +8,16 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "hasp_fs.hpp"
+#include "hasp_sd.hpp"
 #include "psa/crypto.h"
 
 #include <ArduinoJson.h>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
@@ -600,67 +603,207 @@ esp_err_t HaspHttp::restart_post_handler(httpd_req_t *req)
 // ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
-static constexpr const char *FS_ROOT = "/littlefs";
-static constexpr const char *UPLOAD_TMP = "/littlefs/.upload";
 static constexpr size_t FILE_CHUNK = 4096;
+static constexpr size_t MAX_PATH_LEN = 200;  // the LVGL drives take 255 including the mount point
 
-// Gets the path from "?name=". Plain names only, so nothing outside the root can be reached.
-static bool file_path(httpd_req_t *req, std::string &path)
+namespace {
+
+struct Drive
 {
-    char query[128];
-    char name[64];
-    bool ok = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-              httpd_query_key_value(query, "name", name, sizeof(name)) == ESP_OK && name[0] != '\0' && name[0] != '.';
-    for (const char *p = name; ok && *p; ++p)
-        ok = isalnum(static_cast<unsigned char>(*p)) || strchr("._-", *p);
+    char letter;
+    const char *root;
+    const char *upload_tmp;
+};
+constexpr Drive DRIVES[] = {
+    { 'L', "/littlefs", "/littlefs/.upload" },
+    { 'S', "/sdcard", "/sdcard/.upload" },
+};
 
-    if (!ok) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid file name (use A-Z a-z 0-9 . _ -)");
-        return false;
+struct FilePath
+{
+    const Drive *drive = nullptr;
+    std::string path;  // absolute, without a slash at the end
+
+    bool is_root() const
+    {
+        return path == drive->root;
     }
-    path = std::string(FS_ROOT) + "/" + name;
+};
+
+struct Fd
+{
+    int fd;
+    explicit Fd(int f) : fd(f) {}
+    ~Fd()
+    {
+        close();
+    }
+    bool close()
+    {
+        const int f = fd;
+        fd = -1;
+        return f < 0 || ::close(f) == 0;
+    }
+};
+
+bool url_decode(const char *in, std::string &out)
+{
+    for (; *in; ++in) {
+        if (*in != '%') {
+            out += *in == '+' ? ' ' : *in;
+            continue;
+        }
+        const int hi = hex_value(in[1]);
+        const int lo = hi < 0 ? -1 : hex_value(in[2]);
+        if (lo < 0)
+            return false;
+        out += static_cast<char>((hi << 4) | lo);
+        in += 2;
+    }
     return true;
 }
 
+// "L:/name" or "S:/folder/name", as in pages.jsonl. No part may start with a dot, so nothing outside can be reached.
+bool parse_path(const std::string &text, FilePath &out)
+{
+    if (text.size() < 3 || text.size() > MAX_PATH_LEN || text[1] != ':' || text[2] != '/')
+        return false;
+    for (const Drive &drive : DRIVES) {
+        if (drive.letter == text[0])
+            out.drive = &drive;
+    }
+    if (!out.drive)
+        return false;
+
+    out.path = out.drive->root;
+    if (text.size() == 3)
+        return true;
+    out.path += text.substr(2);
+
+    char before = '\0';
+    for (size_t i = 2; i < text.size(); ++i) {
+        const char c = text[i];
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f || strchr("\\:*?\"<>|", c) ||
+            (before == '/' && (c == '/' || c == '.')))
+            return false;
+        before = c;
+    }
+    return before != '/';
+}
+
+}  // namespace
+
+// Gets the path from "?path="; sends the error response itself when it returns false
+static bool file_path(httpd_req_t *req, FilePath &out)
+{
+    constexpr size_t SIZE = CONFIG_HTTPD_MAX_URI_LEN + 1;
+    Buffer query = alloc_buffer(SIZE);
+    Buffer value = alloc_buffer(SIZE);
+    std::string text;
+    if (!query || !value || httpd_req_get_url_query_str(req, query.get(), SIZE) != ESP_OK ||
+        httpd_query_key_value(query.get(), "path", value.get(), SIZE) != ESP_OK || !url_decode(value.get(), text) ||
+        !parse_path(text, out)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid file name");
+        return false;
+    }
+    return true;
+}
+
+static bool is_folder(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// GET /api/files?path=S:/folder. Sent in pieces: a card can hold more files than fit in memory.
 esp_err_t HaspHttp::files_get_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
 
-    DIR *dir = opendir(FS_ROOT);
-    if (!dir)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Cannot open the file system");
+    FilePath where;
+    if (!file_path(req, where))
+        return end_rejected(req);
 
-    JsonDocument doc;
-    JsonArray files = doc["files"].to<JsonArray>();
-    while (dirent *entry = readdir(dir)) {
+    JsonDocument head;
+    head["sd"] = hasp_sd_supported();
+    if (where.drive->letter == 'S') {
+        const esp_err_t err = hasp_sd_refresh();
+        if (err != ESP_OK) {
+            head["problem"] = err == ESP_ERR_NOT_FOUND       ? "No card found. Insert one and choose Refresh."
+                              : err == ESP_ERR_NOT_SUPPORTED ? "The card is not formatted as FAT32."
+                                                             : "The card cannot be read.";
+            return send_json(req, head);
+        }
+    }
+
+    DIR *dir = opendir(where.path.c_str());
+    if (!dir)
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Folder not found");
+
+    uint64_t total = 0, used = 0;
+    hasp_fs_get_info(where.drive->root, &total, &used);
+    head["total"] = total;
+    head["used"] = used;
+
+    constexpr size_t FLUSH = 1024;
+    constexpr int MAX_FILES = 1000;
+    std::string out;
+    out.reserve(FLUSH + 512);
+    serializeJson(head, out);
+    out.back() = ',';  // instead of the closing brace
+    out += "\"files\":[";
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    esp_err_t err = ESP_OK;
+    int count = 0;
+    bool more = false;
+    while (dirent *entry = err == ESP_OK ? readdir(dir) : nullptr) {
         struct stat st;
-        const std::string path = std::string(FS_ROOT) + "/" + entry->d_name;
-        if (entry->d_name[0] == '.' || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        const std::string path = where.path + "/" + entry->d_name;
+        if (entry->d_name[0] == '.' || stat(path.c_str(), &st) != 0)
             continue;
-        JsonObject file = files.add<JsonObject>();
+        if (count == MAX_FILES) {
+            more = true;
+            break;
+        }
+        JsonDocument file;
         file["name"] = entry->d_name;
-        file["size"] = static_cast<uint32_t>(st.st_size);
+        if (S_ISDIR(st.st_mode))
+            file["folder"] = true;
+        else
+            file["size"] = static_cast<uint32_t>(st.st_size);
+
+        std::string item;
+        serializeJson(file, item);
+        if (count++)
+            out += ',';
+        out += item;
+        if (out.size() >= FLUSH) {
+            err = httpd_resp_send_chunk(req, out.data(), out.size());
+            out.clear();
+        }
     }
     closedir(dir);
 
-    uint64_t total = 0, used = 0;
-    hasp_fs_get_info(FS_ROOT, &total, &used);
-    doc["total"] = total;
-    doc["used"] = used;
-    return send_json(req, doc);
+    out += more ? "],\"more\":true}" : "]}";
+    if (err == ESP_OK)
+        err = httpd_resp_send_chunk(req, out.data(), out.size());
+    return err == ESP_OK ? httpd_resp_send_chunk(req, nullptr, 0) : err;
 }
 
 esp_err_t HaspHttp::file_get_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
 
-    std::string path;
-    if (!file_path(req, path))
+    FilePath file;
+    if (!file_path(req, file))
         return end_rejected(req);
 
     Buffer buf = alloc_buffer(FILE_CHUNK);
-    FILE *f = buf ? fopen(path.c_str(), "rb") : nullptr;
-    if (!f)
+    Fd in(buf && !is_folder(file.path.c_str()) ? open(file.path.c_str(), O_RDONLY) : -1);
+    if (in.fd < 0)
         return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
 
     // Never let the browser render an uploaded file as a page of this site
@@ -669,12 +812,11 @@ esp_err_t HaspHttp::file_get_handler(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
 
     esp_err_t err = ESP_OK;
-    size_t n;
-    while (err == ESP_OK && (n = fread(buf.get(), 1, FILE_CHUNK, f)) > 0)
+    ssize_t n = 0;
+    while (err == ESP_OK && (n = read(in.fd, buf.get(), FILE_CHUNK)) > 0)
         err = httpd_resp_send_chunk(req, buf.get(), n);
-    if (ferror(f))
+    if (n < 0)
         err = ESP_FAIL;  // drop the connection so that the client notices
-    fclose(f);
     return err == ESP_OK ? httpd_resp_send_chunk(req, nullptr, 0) : err;
 }
 
@@ -683,22 +825,28 @@ esp_err_t HaspHttp::file_put_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
 
-    std::string path;
-    if (!file_path(req, path))
+    FilePath file;
+    if (!file_path(req, file))
         return end_rejected(req);
+    const char *path = file.path.c_str();
+    const char *tmp = file.drive->upload_tmp;
+    if (file.is_root() || is_folder(path)) {
+        send_text(req, "409 Conflict", "There is a folder with this name");
+        return end_rejected(req);
+    }
 
-    unlink(UPLOAD_TMP);  // left over from an interrupted upload
+    unlink(tmp);  // left over from an interrupted upload
 
-    constexpr uint64_t RESERVE = 64 * 1024;  // LittleFS needs spare blocks for metadata
+    constexpr uint64_t RESERVE = 64 * 1024;  // LittleFS needs spare blocks for metadata, FAT rounds up to clusters
     uint64_t total = 0, used = 0;
-    if (hasp_fs_get_info(FS_ROOT, &total, &used) == ESP_OK && used + req->content_len + RESERVE > total) {
+    if (hasp_fs_get_info(file.drive->root, &total, &used) == ESP_OK && used + req->content_len + RESERVE > total) {
         send_text(req, "507 Insufficient Storage", "Not enough free space");
         return end_rejected(req);
     }
 
     Buffer buf = alloc_buffer(FILE_CHUNK);
-    FILE *f = buf ? fopen(UPLOAD_TMP, "wb") : nullptr;
-    if (!f) {
+    Fd out(buf ? open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666) : -1);
+    if (out.fd < 0) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Cannot create the file");
         return ESP_FAIL;
     }
@@ -706,24 +854,36 @@ esp_err_t HaspHttp::file_put_handler(httpd_req_t *req)
     size_t left = req->content_len;
     bool connected = true, written = true;
     while (left > 0 && connected && written) {
-        const int n = recv_some(req, buf.get(), left < FILE_CHUNK ? left : FILE_CHUNK);
-        connected = n > 0;
+        // Fill the buffer first: whole blocks are written much faster
+        size_t fill = 0;
+        const size_t want = left < FILE_CHUNK ? left : FILE_CHUNK;
+        while (fill < want && connected) {
+            const int n = recv_some(req, buf.get() + fill, want - fill);
+            connected = n > 0;
+            if (connected)
+                fill += n;
+        }
         if (connected) {
-            written = fwrite(buf.get(), 1, n, f) == static_cast<size_t>(n);
-            left -= n;
+            written = write(out.fd, buf.get(), fill) == static_cast<ssize_t>(fill);
+            left -= fill;
         }
     }
-    written = fclose(f) == 0 && written;
+    written = out.close() && written;
 
-    if (!connected || !written || rename(UPLOAD_TMP, path.c_str()) != 0) {
-        unlink(UPLOAD_TMP);
-        ESP_LOGE(TAG, "Upload of %s failed", path.c_str());
+    bool done = connected && written;
+    if (done && rename(tmp, path) != 0) {
+        // FAT does not replace an existing file
+        done = unlink(path) == 0 && rename(tmp, path) == 0;
+    }
+    if (!done) {
+        unlink(tmp);
+        ESP_LOGE(TAG, "Upload of %s failed", path);
         if (connected)
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Writing the file failed");
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "Uploaded %s (%u bytes)", path.c_str(), static_cast<unsigned>(req->content_len));
+    ESP_LOGI(TAG, "Uploaded %s (%u bytes)", path, static_cast<unsigned>(req->content_len));
     return httpd_resp_sendstr(req, "OK");
 }
 
@@ -731,13 +891,39 @@ esp_err_t HaspHttp::file_delete_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
 
-    std::string path;
-    if (!file_path(req, path))
+    FilePath file;
+    if (!file_path(req, file))
         return end_rejected(req);
-    if (unlink(path.c_str()) != 0)
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
+    const char *path = file.path.c_str();
 
-    ESP_LOGI(TAG, "Deleted %s", path.c_str());
+    if (is_folder(path)) {
+        if (file.is_root() || rmdir(path) != 0)
+            return send_text(req, "409 Conflict", "Only an empty folder can be deleted");
+    } else if (unlink(path) != 0) {
+        struct stat st;
+        if (stat(path, &st) != 0)
+            return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The file cannot be deleted");
+    }
+
+    ESP_LOGI(TAG, "Deleted %s", path);
+    return httpd_resp_sendstr(req, "OK");
+}
+
+esp_err_t HaspHttp::folder_post_handler(httpd_req_t *req)
+{
+    REQUIRE_AUTH(req);
+
+    FilePath folder;
+    if (!file_path(req, folder))
+        return end_rejected(req);
+
+    if (mkdir(folder.path.c_str(), 0777) != 0) {
+        if (errno == EEXIST)
+            return send_text(req, "409 Conflict", "This name is already in use");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The folder cannot be created");
+    }
+    ESP_LOGI(TAG, "Created %s", folder.path.c_str());
     return httpd_resp_sendstr(req, "OK");
 }
 
@@ -786,6 +972,18 @@ static const char *config_problem(JsonObjectConst obj)
     for (const char *key : { "host", "user", "password" }) {
         if (strlen(mqtt[key] | "") > 128)
             return "MQTT host, user and password can have at most 128 bytes";
+    }
+
+    JsonObjectConst display = obj["display"];
+    for (const char *key : { "brightness", "dim_level" }) {
+        const int level = display[key] | 0;
+        if (!display[key].isNull() && (level < 1 || level > 255))
+            return "Brightness must be 1 to 255";
+    }
+    for (const char *key : { "dim_after", "off_after" }) {
+        const int seconds = display[key] | -1;
+        if (!display[key].isNull() && (seconds < 0 || seconds > 86400))
+            return "Inactivity must be 0 to 86400 seconds";
     }
     return nullptr;
 }
@@ -982,6 +1180,7 @@ esp_err_t HaspHttp::start_backend()
         make_uri("/api/file", HTTP_GET, file_get_handler, this),
         make_uri("/api/file", HTTP_PUT, file_put_handler, this),
         make_uri("/api/file", HTTP_DELETE, file_delete_handler, this),
+        make_uri("/api/folder", HTTP_POST, folder_post_handler, this),
         make_uri("/console.html", HTTP_GET, console_get_handler, this),
         make_uri("/ws", HTTP_GET, ws_handler, this, true),
     };

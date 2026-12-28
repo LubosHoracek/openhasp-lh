@@ -1,6 +1,7 @@
 #include "HaspCompat.hpp"
 #include "HaspCompatWidgets.hpp"
 #include "Hasp.hpp"
+#include "HaspColorPicker.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +58,13 @@ int active_page_number()
     lv_obj_t *active = lv_tileview_get_tile_active(g_pager);
     for (const auto &[num, tile] : g_pages) {
         if (tile == active && num > 0)
+            return num;
+    }
+    if (!active) {
+        // The tileview knows its active tile only after the first page change: use the position instead
+        const int32_t width = lv_obj_get_width(g_pager);
+        const int num = width > 0 ? (int)(lv_obj_get_scroll_x(g_pager) / width) + 1 : 0;
+        if (g_pages.count(num))
             return num;
     }
     return 0;
@@ -140,6 +148,14 @@ void send_state(lv_obj_t *obj, const char *event)
         doc["val"] = lv_slider_get_value(obj);
     } else if (!strcmp(cls, "arc")) {
         doc["val"] = lv_arc_get_value(obj);
+    } else if (!strcmp(cls, "cpicker")) {
+        const lv_color_t c = color_picker_get_color(obj);
+        char hex[8];
+        snprintf(hex, sizeof(hex), "#%02x%02x%02x", c.red, c.green, c.blue);
+        doc["color"] = hex;
+        doc["r"] = c.red;
+        doc["g"] = c.green;
+        doc["b"] = c.blue;
     } else if (!strcmp(cls, "dropdown") || !strcmp(cls, "roller")) {
         char text[128] = "";
         if (!strcmp(cls, "dropdown")) {
@@ -213,6 +229,8 @@ void touch_cb(lv_event_t *e)
         g_passive_pressed = nullptr;
         lv_point_t point;
         lv_indev_get_point(indev, &point);
+        if (search_touched(lv_layer_sys(), point))
+            return;  // something covers the pages, e.g. the touch only lights up the display
         lv_obj_t *obj = search_touched(lv_layer_top(), point);
         if (!obj)
             obj = search_touched(lv_screen_active(), point);
@@ -275,6 +293,13 @@ void state_cb(lv_event_t *e)
         send_state(obj, compat_is_range_widget(cls) ? "up" : "lost");
     } else if (!strcmp(cls, "dropdown") || !strcmp(cls, "roller") || !strcmp(cls, "buttonmatrix")) {
         send_state(obj, "changed");  // the selection may change after "up"
+    } else if (!strcmp(cls, "cpicker")) {
+        // While dragging at most 10 messages per second; "up" always brings the final color
+        static uint32_t last = 0;
+        if (color_picker_is_dragged(obj) && lv_tick_elaps(last) < 100)
+            return;
+        last = lv_tick_get();
+        send_state(obj, "changed");
     }
 }
 
@@ -739,7 +764,9 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
         lv_style_selector_t part = split_part(key, base);
         lv_color_t color;
 
-        // "color" = the main color of the widget (led handles its own)
+        // "color" = the main color of the widget (led and cpicker handle their own)
+        if (!strcmp(key, "color") && !strcmp(cls, "cpicker"))
+            continue;
         if (base == "color" && strcmp(cls, "led") != 0)
             map_main_color(cls, base, part);
 
@@ -867,6 +894,33 @@ bool hasp_compat_parse(Hasp &hasp, JsonObjectConst json, HaspParseContext &ctx)
     }
 
     ESP_LOGD(TAG, "%s (%s) created/updated", name, cls);
+    return true;
+}
+
+int hasp_compat_active_page()
+{
+    drop_invalid_pages();
+    if (!pager_valid() || lv_screen_active() != lv_obj_get_screen(g_pager))
+        return 0;
+    return active_page_number();
+}
+
+bool hasp_compat_go_to_page(const char *target)
+{
+    drop_invalid_pages();
+    if (!strcmp(target, "next")) {
+        navigate(ACT_NEXT);
+        return !g_pages.empty();
+    }
+    if (!strcmp(target, "prev") || !strcmp(target, "back")) {
+        navigate(ACT_PREV);
+        return !g_pages.empty();
+    }
+    char *end = nullptr;
+    const long num = strtol(target, &end, 10);
+    if (end == target || *end || num < 1 || !g_pages.count((int)num))
+        return false;
+    load_page_number((int)num);
     return true;
 }
 

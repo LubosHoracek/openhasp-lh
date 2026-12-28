@@ -15,4 +15,35 @@ config OPENHASP_LVGL_TASK_STACK_SIZE
         Stack of the LVGL task. TTF fonts, charts and calendars need more than
         the adapter's default of 8 KB. Boards without PSRAM may lower it.
 
+config OPENHASP_CH422G
+    bool "Backlight and SD card select on a CH422G I/O expander"
+    default n
+    help
+        Waveshare ESP32-S3-Touch-LCD-7: output 2 of the CH422G expander on the
+        "i2c_master" bus switches the backlight on and off (no levels), output 4
+        selects the SD card.
+
+config OPENHASP_MOODLIGHT
+    bool "RGB LED on three PWM pins (moodlight)"
+    default n
+    help
+        Controlled by the MQTT command "moodlight". Uses LEDC timer 1 and channels 1 to 3.
+
+if OPENHASP_MOODLIGHT
+
+config OPENHASP_MOODLIGHT_RED
+    int "GPIO of the red LED"
+
+config OPENHASP_MOODLIGHT_GREEN
+    int "GPIO of the green LED"
+
+config OPENHASP_MOODLIGHT_BLUE
+    int "GPIO of the blue LED"
+
+config OPENHASP_MOODLIGHT_ACTIVE_LOW
+    bool "The LED lights up when the pins are low (common anode)"
+    default y
+
+endif
+
 endmenu

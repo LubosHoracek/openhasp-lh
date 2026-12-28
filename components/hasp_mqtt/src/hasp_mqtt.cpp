@@ -377,6 +377,15 @@ void HaspMqtt::on_mqtt_data(esp_mqtt_event_handle_t event)
         topic_ptr = topic_buf;
     }
 
+    // The broker repeats a retained message after every connection: the display would restart forever
+    if (event->retain && topic_ptr) {
+        const char *command = std::strstr(topic_ptr, "/command/");
+        if (command && (!std::strcmp(command, "/command/restart") || !std::strcmp(command, "/command/reboot"))) {
+            ESP_LOGW(TAG, "Ignoring a retained %s; delete it from the broker", topic_ptr);
+            return;
+        }
+    }
+
     const size_t chunk_len = (event->data && event->data_len > 0) ? static_cast<size_t>(event->data_len) : 0U;
     const size_t offset = (event->current_data_offset > 0) ? static_cast<size_t>(event->current_data_offset) : 0U;
     const size_t total_len =

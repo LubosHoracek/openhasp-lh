@@ -8,6 +8,7 @@
 #include <string>
 
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_wifi_types.h"
 #include "nvs_flash.h"
 
@@ -22,11 +23,14 @@
 // or the generated / device headers that declare the structs
 
 #include "board_lvgl.hpp"
+#include "ch422g.hpp"
+#include "display_power.hpp"
 #include "splash.hpp"
 #include "esp_lv_adapter.h"
 #include "lvgl.h"
 
 #include "hasp_fs.hpp"
+#include "hasp_sd.hpp"
 #include "hasp_ftp.hpp"
 #include "hasp_http.hpp"
 #include "hasp_log.hpp"
@@ -45,6 +49,27 @@ static HaspFtp ftp(mgr);        // only knows the manager
 static HaspHttp http(mgr);      // only knows the manager
 static HaspMqtt mqtt(mgr);      // only knows the manager
 static HaspTime time_svc(mgr);  // only knows the manager
+
+/** Says goodbye to the broker first, so that it does not take the display for online until the timeout. */
+static void restart_display()
+{
+    const auto task = [](void *) {
+        mqtt.stop();
+        esp_restart();
+    };
+    static bool requested = false;
+    if (requested)
+        return;
+    requested = true;
+    if (xTaskCreate(task, "restart", 4096, nullptr, 5, nullptr) != pdPASS)
+        esp_restart();
+}
+
+static DisplayPower display_power({
+    .connected = [] { return mqtt.isConnected(); },
+    .busy = splash_active,
+    .restart = restart_display,
+});
 
 // extern const esp_board_device_desc_t g_esp_board_devices[];
 
@@ -187,12 +212,24 @@ extern "C" void app_main()
 
     ESP_ERROR_CHECK(hasp_fs_init());  // before network services
 
+    // Before the pages, they may show images from the card. A missing card is not an error.
+    hasp_sd_init({
+#if CONFIG_OPENHASP_CH422G
+        .select = [](bool selected) { return ch422g_set(CH422G_SD_CS, !selected); },
+#else
+        .select = nullptr,
+#endif
+        .lock = [] { return esp_lv_adapter_lock(5000) == ESP_OK; },
+        .unlock = [] { esp_lv_adapter_unlock(); },
+    });
+
     // Registration order = start order
     mgr.add(&wifi);
     mgr.add(&http);
     mgr.add(&mqtt);
     mgr.add(&ftp);
     mgr.add(&time_svc);
+    mgr.add(&display_power);
 
     // The WiFi network is set in the web UI. Without a working one the display opens the
     // access point ESP32_HASP, with the web UI at http://192.168.4.1
@@ -227,6 +264,7 @@ extern "C" void app_main()
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         splash_show(splash_status);  // covers the display until WiFi and MQTT are connected
         hasp.init();                 // initialize fonts, styles, pages
+        display_power.begin();       // backlight, inactivity and their MQTT commands
         esp_lv_adapter_unlock();
     }
 
