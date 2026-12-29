@@ -199,7 +199,6 @@ Events are `down` (old color), `changed` (at most 10 per second) and `up` (final
 
 ## Donate
 
-Please contribute back or donate to the project in oder to keep it expanding.
-When you get value from these board configuration, your support is greatly appreciated!
+Please contribute back or donate to the project if you find it useful.
 
 [![Buy a coffee](https://img.shields.io/badge/Kofi-donate-FF5E5B?style=for-the-badge&logo=kofi)](https://ko-fi.com/lhoracek)
