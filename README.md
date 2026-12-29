@@ -1,11 +1,14 @@
-# openhasp-mvp
-Minimal Viable Project for openHASP testing
+# openhasp-lh
+openHASP-lh system originaly forked from https://github.com/fvanroie/openhasp-mvp
+Build as an alternative to unmaintained https://openhasp.com/0.7.0/ using
+latest lvgl library
+
 
 ## Tooling and Framework
 
 - ESP IDF 6.1.0
 - Board Manager 0.7.5
-- LVGL 9.6
+- LVGL 9.6.1
 
 ## Services and testing
 
@@ -24,8 +27,8 @@ Minimal Viable Project for openHASP testing
 - CYD ESP32-8040S070C (@fvanroie)
 - Makerfabs ESP32-S3 Parallel TFT 4.0" (@fvanroie)
 - Wireless-Tag WT32-SC01 Plus (@fvanroie)
-- [ESP32s3 Touch Lcd 7"](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s3_touch_lcd_7/)
-- [Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB](https://esp3d.io/esp3d-tft/version_1x/hardware/esp32/sunton-35-3248/)
+- [ESP32s3 Touch Lcd 7"](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s3_touch_lcd_7/) (@LubosHoracek)
+- [Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB](https://esp3d.io/esp3d-tft/version_1x/hardware/esp32/sunton-35-3248/) (@LubosHoracek)
 
 ## MQTT commands
 
@@ -48,6 +51,105 @@ Touching the dark display only lights it up. Boards whose backlight cannot be di
 
 `moodlight` is the RGB LED of the board (Sunton ESP32-3248S035R). It is off after start-up, and a color without a
 state does not switch it on. Other boards: menuconfig, "openHASP Board Configuration".
+
+## MQTT messages of objects
+
+Every object in `pages.jsonl` has a name made of its `page` and `id`: page 1, id 11 is `p1b11`. Objects on page 0 are
+visible on all pages. `<client_id>` is the MQTT client ID of the display from the web UI.
+
+| Direction | Topic | Payload |
+|---|---|---|
+| to the display, one property | `hasp/<client_id>/command/p1b11.val` | the plain value |
+| to the display, more at once | `hasp/<client_id>/command/jsonl` | JSON lines as in `pages.jsonl` |
+| from the display | `hasp/<client_id>/state/p1b11` | `{"event":"up","val":28}` |
+| from the display | `hasp/<client_id>/LWT` | `online` or `offline`, retained |
+
+Use `plates` instead of `<client_id>` to send a command to all displays.
+
+The examples below use a display with the client ID `plate` and this `pages.jsonl`:
+
+```json
+{"page":1,"id":10,"obj":"label","x":5,"y":10,"w":200,"text":"Lamp"}
+{"page":1,"id":11,"obj":"slider","x":5,"y":45,"w":200,"h":30,"min":0,"max":100,"val":25,"tag":{"type":"dimmer","idx":"462"}}
+{"page":1,"id":12,"obj":"switch","x":5,"y":90,"w":64,"h":32}
+{"page":1,"id":13,"obj":"dropdown","x":5,"y":140,"w":200,"options":["Off","Eco","Comfort"]}
+```
+
+### Setting values
+
+```bash
+mosquitto_pub -h <broker> -t 'hasp/plate/command/p1b10.text' -m 'Lamp 60 %'
+mosquitto_pub -h <broker> -t 'hasp/plate/command/p1b10.text_color' -m '#ff8800'
+mosquitto_pub -h <broker> -t 'hasp/plate/command/p1b11.val' -m '60'
+mosquitto_pub -h <broker> -t 'hasp/plate/command/p1b12.val' -m '1'
+mosquitto_pub -h <broker> -t 'hasp/plate/command/p1b13.selected' -m '2'
+```
+
+Several properties or objects in one message; always give `page` and `id`, `obj` is not needed for an existing object:
+
+```bash
+mosquitto_pub -h <broker> -t 'hasp/plate/command/jsonl' -m '{"page":1,"id":10,"text":"Lamp","text_color":"green"}
+{"page":1,"id":11,"val":60}'
+```
+
+A record with `obj` and an unused `id` creates a new object. It is not saved to `pages.jsonl`.
+
+| Property | Objects | Value |
+|---|---|---|
+| `val` | `slider`, `bar`, `arc`, `spinbox` | number |
+| `val` | `switch`, `checkbox`, `btn` with `"checkable":true`, `led` | `1` or `0` (not `on`/`off`) |
+| `selected` | `dropdown`, `roller` | index from 0 |
+| `options` | `dropdown`, `roller` | `["Off","Eco"]`, or lines of text |
+| `text` | `label`, `btn`, `checkbox`, `textarea` | text |
+| `src` | `img` | path, e.g. `S:/images/photo.bin` |
+| `color` | `led`, `cpicker` | color |
+| `text_color`, `bg_color`, `border_color` | all | name, `#RGB` or `#RRGGBB` |
+| `hidden`, `enabled` | all | `true` or `false` |
+| `x`, `y`, `w`, `h` | all | pixels |
+
+Most other properties of `pages.jsonl` can be changed the same way, with these limits:
+
+- Send `min` and `max` together in one JSON line. The missing one is reset to 0 or 100.
+- Content such as the `series` of a `chart` or the `items` of a `list` is only read when the object is created.
+- In `p1b10.text`, send an icon as the UTF-8 character. The form `\uE6B5` only works in JSON.
+- Setting a value does not send an event back, so an automation cannot get into a loop with the display.
+
+### Receiving events
+
+```bash
+mosquitto_sub -h <broker> -v -t 'hasp/plate/state/#'
+```
+
+```
+hasp/plate/state/p1b11 {"event":"down","val":25,"tag":{"type":"dimmer","idx":"462"}}
+hasp/plate/state/p1b11 {"event":"up","val":60,"tag":{"type":"dimmer","idx":"462"}}
+hasp/plate/state/p1b12 {"event":"up","val":1}
+hasp/plate/state/p1b13 {"event":"changed","val":2,"text":"Comfort"}
+```
+
+| Event | Meaning |
+|---|---|
+| `down` | touched; the value is still the old one |
+| `up` | released; the value is the new one |
+| `changed` | new selection or color (`dropdown`, `roller`, `btnmatrix`, `cpicker`) |
+| `lost` | the touch became a page swipe or left the object: not a click, ignore it |
+
+| Object | Data besides `event` |
+|---|---|
+| `slider`, `arc` | `val`: number |
+| `switch`, `checkbox`, `btn` with `"checkable":true` | `val`: `1` or `0` |
+| `dropdown`, `roller`, `btnmatrix` | `val`: index from 0, `text`: its text |
+| `cpicker` | `color`, `r`, `g`, `b` |
+| `btn`, `label`, `img` and others | none |
+
+React to `up` for buttons, switches and sliders, and to `changed` for `dropdown`, `roller` and `btnmatrix`. A slider
+sends nothing while it is being dragged, only its final value.
+
+`tag` is any JSON you add to an object, for example its ID in the home automation. It is sent back unchanged with every
+event of the object.
+
+Events are not retained, and those that happen while the broker is not connected are lost. After a restart the objects
+have the values from `pages.jsonl`, so send the current values when `LWT` changes to `online`.
 
 ## SD card and images
 
@@ -95,16 +197,9 @@ Hold the preview in the middle (or a bar, for 1 s) to go on to the next mode, do
 Events are `down` (old color), `changed` (at most 10 per second) and `up` (final color):
 `{"event":"up","color":"#6200ff","r":98,"g":0,"b":255}`. A color received during a drag is ignored.
 
-## Contributing
-
-If you want to add/test a new device, please open an issue with the board title. This will serve as a tasl, follow-up, collaboration and support hub.
-When a hardware board is working using the [Espressif Board Manager](https://board-manager.espressif.com/) ([Guide](https://docs.espressif.com/projects/esp-board-manager/en/latest/index.html)), it can be merged via PR.
-
 ## Donate
 
 Please contribute back or donate to the project in oder to keep it expanding.
 When you get value from these board configuration, your support is greatly appreciated!
 
-[![Paypal donation](https://img.shields.io/badge/Paypal-donate-00457C?style=for-the-badge&logo=paypal)](https://www.paypal.com/donate/?business=E76SN28JLZCXU&currency_code=EUR)
-[![Buy a coffee](https://img.shields.io/badge/Kofi-donate-FF5E5B?style=for-the-badge&logo=kofi)](https://ko-fi.com/openhasp)
-[![Buy me a coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-donate-FFDD00?style=for-the-badge&logo=buymeacoffee)](https://www.buymeacoffee.com/aktdCofU)
+[![Buy a coffee](https://img.shields.io/badge/Kofi-donate-FF5E5B?style=for-the-badge&logo=kofi)](https://ko-fi.com/lhoracek)
