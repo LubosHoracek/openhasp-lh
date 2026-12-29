@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Waveshare ESP32-S3-Touch-LCD-7
+#   ./build_7                 build only
+#   ./build_7 flash           build and flash
+#   ./build_7 flash monitor   build, flash and show the log
+# Another port: PORT=/dev/ttyACM1 ./build_7 flash
+export PRESET=waveshare-esp32-s3-touch-lcd-7
+export PORT="${PORT:-/dev/ttyACM0}"
+export BSP_VENDOR=waveshare
+export BSP_BOARD=esp32_s3_touch_lcd_7
+export BSP_AMEND=components/board_overlays/waveshare__waveshare_boards/lcd_7
+exec "$(dirname "$(readlink -f "$0")")/tools/build_board.sh" "$@"

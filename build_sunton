@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Sunton ESP32-3248S035R
+#   ./build_sunton                 build only
+#   ./build_sunton flash           build and flash
+#   ./build_sunton flash monitor   build, flash and show the log
+# Another port: PORT=/dev/ttyUSB1 ./build_sunton flash
+export PRESET=sunton-esp32-3248s035r
+export PORT="${PORT:-/dev/ttyUSB0}"
+export BSP_VENDOR=sunton
+export BSP_BOARD=esp32_3248s035r
+unset BSP_AMEND
+exec "$(dirname "$(readlink -f "$0")")/tools/build_board.sh" "$@"
