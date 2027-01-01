@@ -905,6 +905,28 @@ int hasp_compat_active_page()
     return active_page_number();
 }
 
+static lv_obj_t *first_control(lv_obj_t *parent)
+{
+    const uint32_t count = lv_obj_get_child_count(parent);
+    for (uint32_t i = 0; i < count; i++) {
+        lv_obj_t *obj = lv_obj_get_child(parent, (int32_t)i);
+        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_state(obj, LV_STATE_DISABLED))
+            continue;
+        const char *cls = (const char *)lv_obj_get_user_data(obj);
+        if (cls && (!strcmp(cls, "button") || !strcmp(cls, "checkbox") || !strcmp(cls, "switch")))
+            return obj;
+        if (lv_obj_t *found = first_control(obj))
+            return found;
+    }
+    return nullptr;
+}
+
+lv_obj_t *hasp_compat_first_control()
+{
+    auto it = g_pages.find(hasp_compat_active_page());
+    return it != g_pages.end() && it->first > 0 ? first_control(it->second) : nullptr;
+}
+
 bool hasp_compat_go_to_page(const char *target)
 {
     drop_invalid_pages();

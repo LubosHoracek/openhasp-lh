@@ -1,0 +1,14 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "ttgo-t-display-16mb",
+      "displayName": "LilyGO TTGO T-Display (1.14\" 240x135, no touch) - 16MB",
+      "description": "ESP32 without PSRAM, ST7789V SPI display",
+      "inherits": ["vendor-ttgo","target-esp32","psram-none","flash-16mb","tier-community","stage-dev"],
+      "environment": {
+        "BSP_BOARD": "ttgo_t_display"
+      }
+    }
+  ]
+}

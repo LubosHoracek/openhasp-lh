@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared part of build_7 and build_sunton; do not run it directly.
+# Shared part of build_7, build_sunton and build_ttgo; do not run it directly.
 # Needs: PRESET, PORT, BSP_VENDOR, BSP_BOARD and optionally BSP_AMEND (board overlay).
 # Arguments are passed on to idf.py after "build", e.g. flash, monitor.
 set -euo pipefail

@@ -7,6 +7,8 @@
 #include <ctime>
 #include <string>
 
+#include <sys/stat.h>
+
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_wifi_types.h"
@@ -23,6 +25,7 @@
 // or the generated / device headers that declare the structs
 
 #include "board_lvgl.hpp"
+#include "buttons.hpp"
 #include "ch422g.hpp"
 #include "display_power.hpp"
 #include "splash.hpp"
@@ -177,6 +180,44 @@ static SplashStatus splash_status()
     return s;
 }
 
+/** Without pages.jsonl the display would stay empty and look frozen: says where to upload it. LVGL lock held. */
+static void show_no_pages_hint()
+{
+    static lv_obj_t *label = nullptr;
+    lv_obj_t *screen = lv_screen_active();
+
+    lv_obj_t *box = lv_obj_create(screen);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(box, lv_color_black(), 0);
+
+    label = lv_label_create(box);
+    lv_obj_set_width(label, LV_PCT(96));
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    lv_label_set_text(label, "");
+    lv_obj_center(label);
+
+    const auto update = [](lv_timer_t *) {
+        const std::string text = "No pages yet\n\nUpload pages.jsonl at\n" +
+                                 (wifi.isConnected() ? "http://" + wifi.getIp() : std::string("(waiting for WiFi)")) +
+                                 "\nand restart the display";
+        if (text != lv_label_get_text(label)) {
+            lv_label_set_text(label, text.c_str());
+            ESP_LOGI(TAG, "No pages.jsonl, hint: %s", wifi.isConnected() ? wifi.getIp().c_str() : "waiting for WiFi");
+        }
+    };
+    lv_timer_t *timer = lv_timer_create(update, 1000, nullptr);
+    // Pages can still come by MQTT, they may also replace the screen
+    lv_obj_add_event_cb(
+        box,
+        [](lv_event_t *e) { lv_timer_delete(static_cast<lv_timer_t *>(lv_event_get_user_data(e))); },
+        LV_EVENT_DELETE,
+        timer);
+    update(timer);
+}
+
 static void board_init()
 {
     esp_board_manager_print_board_info();
@@ -265,6 +306,10 @@ extern "C" void app_main()
         splash_show(splash_status);  // covers the display until WiFi and MQTT are connected
         hasp.init();                 // initialize fonts, styles, pages
         display_power.begin();       // backlight, inactivity and their MQTT commands
+        buttons_init([] { return !splash_active() && display_power.on_button(); });
+        struct stat st;
+        if (stat("/littlefs/pages.jsonl", &st) != 0)
+            show_no_pages_hint();
         esp_lv_adapter_unlock();
     }
 

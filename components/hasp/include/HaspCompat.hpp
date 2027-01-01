@@ -2,6 +2,8 @@
 
 #include <ArduinoJson.h>
 
+#include "lvgl.h"
+
 #include "utils/HaspParseContext.hpp"
 
 class Hasp;
@@ -39,3 +41,9 @@ int hasp_compat_active_page();
 
 /** `target` is a page number, `next`, `prev` or `back`. Returns `false` when there is no such page. LVGL thread only. */
 bool hasp_compat_go_to_page(const char *target);
+
+/**
+ * First button, checkbox or switch of the page on the display, in the order of `pages.jsonl`. Hidden and disabled ones
+ * are skipped. `nullptr` when there is none. LVGL thread only.
+ */
+lv_obj_t *hasp_compat_first_control();

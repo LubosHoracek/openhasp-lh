@@ -1645,6 +1645,36 @@
       }
     },
     {
+      "name": "ttgo-t-display-16mb",
+      "displayName": "LilyGO TTGO T-Display (1.14\" 240x135, no touch) - 16MB",
+      "description": "    ESP32 without PSRAM, ST7789V SPI display",
+      "binaryDir": "build/ttgo-t-display-16mb",
+      "cacheVariables": {
+        "SDKCONFIG": "build/sdkconfig.ttgo-t-display-16mb",
+        "SDKCONFIG_DEFAULTS": "configs/sdkconfig.defaults;configs/sdkconfig.defaults.esp32;configs/psram/sdkconfig.defaults.esp32.none;components/gen_bmgr_codes/board_manager.defaults;configs/partitions/sdkconfig.defaults.16mb",
+        "BSP_VENDOR": "ttgo",
+        "IDF_TARGET": "esp32"
+      },
+      "environment": {
+        "FLASH_SIZE": "16mb",
+        "PSRAM_MODE": "none",
+        "CHIP_REVISION": "",
+        "CHIP_FAMILY": "esp32",
+        "BSP_BOARD": "ttgo_t_display"
+      },
+      "vendor": {
+        "openhasp.com": {
+          "status": "community",
+          "channels": [],
+          "maintainers": [],
+          "testers": [],
+          "support": "maintained",
+          "stage": "development",
+          "sourceFile": "presets/ttgo.json"
+        }
+      }
+    },
+    {
       "name": "esp32-c6-touch-amoled-2-06",
       "displayName": "ESP32-C6-Touch-AMOLED-2.06 with SH8601 display and FT6146 or CST820B touch - 16MB",
       "binaryDir": "build/esp32-c6-touch-amoled-2-06",

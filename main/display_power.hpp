@@ -28,6 +28,9 @@ class DisplayPower : public HaspService {
     /** Loads the settings and starts. Call with the LVGL lock held, after hasp.init(). */
     void begin();
 
+    /** A hardware button was pressed: counts as a touch. `false` when it only lights up a dark display. LVGL thread. */
+    bool on_button();
+
     const char *name() const override
     {
         return "display";

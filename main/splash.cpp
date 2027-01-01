@@ -115,15 +115,17 @@ void add_orbit(lv_obj_t *root, int32_t &radius, uint32_t color, uint32_t period_
     lv_anim_start(&anim);
 }
 
-Row add_row(lv_obj_t *list, const char *symbol, const char *name, int32_t height, const lv_font_t *font)
+// On a narrow display the names are left out, the icons have to do
+Row add_row(lv_obj_t *list, const char *symbol, const char *name, int32_t height, const lv_font_t *font, bool narrow)
 {
+    const int32_t lamp_size = std::min<int32_t>(22, height - 2);
     lv_obj_t *line = box(list);
     lv_obj_set_size(line, LV_PCT(100), height);
     lv_obj_set_style_radius(line, height / 3, 0);
     lv_obj_set_style_bg_color(line, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(line, LV_OPA_10, 0);
-    lv_obj_set_style_pad_hor(line, 12, 0);
-    lv_obj_set_style_pad_column(line, 10, 0);
+    lv_obj_set_style_pad_hor(line, narrow ? 4 : 12, 0);
+    lv_obj_set_style_pad_column(line, narrow ? 4 : 10, 0);
     lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -133,8 +135,10 @@ Row add_row(lv_obj_t *list, const char *symbol, const char *name, int32_t height
     lv_obj_set_width(row.icon, line_height * 5 / 4);
     lv_obj_set_style_text_align(row.icon, LV_TEXT_ALIGN_CENTER, 0);
 
-    lv_obj_t *title = text(line, name, font, COLOR_MUTED);
-    lv_obj_set_width(title, line_height * 3);
+    if (!narrow) {
+        lv_obj_t *title = text(line, name, font, COLOR_MUTED);
+        lv_obj_set_width(title, line_height * 3);
+    }
 
     row.text = text(line, "", font, COLOR_TEXT);
     lv_obj_set_height(row.text, line_height);
@@ -143,7 +147,7 @@ Row add_row(lv_obj_t *list, const char *symbol, const char *name, int32_t height
 
     // Dot and spinner share one place
     lv_obj_t *lamp = box(line);
-    lv_obj_set_size(lamp, 22, 22);
+    lv_obj_set_size(lamp, lamp_size, lamp_size);
 
     row.dot = box(lamp);
     lv_obj_set_size(row.dot, 12, 12);
@@ -153,7 +157,7 @@ Row add_row(lv_obj_t *list, const char *symbol, const char *name, int32_t height
 
     row.spinner = lv_spinner_create(lamp);
     lv_obj_remove_style_all(row.spinner);
-    lv_obj_set_size(row.spinner, 22, 22);
+    lv_obj_set_size(row.spinner, lamp_size, lamp_size);
     lv_obj_set_style_arc_width(row.spinner, 3, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(row.spinner, true, LV_PART_INDICATOR);
     lv_spinner_set_anim_params(row.spinner, 1200, 100);
@@ -265,6 +269,7 @@ void splash_show(SplashPoll poll)
     const int32_t width = lv_display_get_horizontal_resolution(nullptr);
     const int32_t height = lv_display_get_vertical_resolution(nullptr);
     const bool small = std::min(width, height) < 300;
+    const bool narrow = width < 300;
     const lv_font_t *font_title = small ? font_medium() : font_large();
     const lv_font_t *font_row = small ? LV_FONT_DEFAULT : font_medium();
 
@@ -302,7 +307,7 @@ void splash_show(SplashPoll poll)
     lv_obj_t *version = text(head, "", LV_FONT_DEFAULT, COLOR_TEXT);
     lv_label_set_text_fmt(version, "LVGL %d.%d.%d", lv_version_major(), lv_version_minor(), lv_version_patch());
     lv_obj_set_style_pad_hor(version, 12, 0);
-    lv_obj_set_style_pad_ver(version, 3, 0);
+    lv_obj_set_style_pad_ver(version, height < 200 ? 1 : 3, 0);
     lv_obj_set_style_radius(version, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(version, 1, 0);
     lv_obj_set_style_border_color(version, lv_color_hex(COLOR_PINK), 0);
@@ -315,10 +320,10 @@ void splash_show(SplashPoll poll)
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, height * 33 / 100);
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(list, gap, 0);
-    s.wifi = add_row(list, LV_SYMBOL_WIFI, "WiFi", row_height, font_row);
-    s.ip = add_row(list, LV_SYMBOL_GPS, "IP", row_height, font_row);
-    s.mqtt = add_row(list, LV_SYMBOL_SHUFFLE, "MQTT", row_height, font_row);
-    s.time = add_row(list, LV_SYMBOL_BELL, "Time", row_height, font_row);
+    s.wifi = add_row(list, LV_SYMBOL_WIFI, "WiFi", row_height, font_row, narrow);
+    s.ip = add_row(list, LV_SYMBOL_GPS, "IP", row_height, font_row, narrow);
+    s.mqtt = add_row(list, LV_SYMBOL_SHUFFLE, "MQTT", row_height, font_row, narrow);
+    s.time = add_row(list, LV_SYMBOL_BELL, "Time", row_height, font_row, narrow);
 
     // Overall progress along the bottom edge
     s.bar = lv_bar_create(s.root);

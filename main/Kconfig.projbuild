@@ -23,6 +23,21 @@ config OPENHASP_CH422G
         "i2c_master" bus switches the backlight on and off (no levels), output 4
         selects the SD card.
 
+config OPENHASP_BUTTON_NEXT
+    int "GPIO of the button that shows the next page (-1: none)"
+    range -1 54
+    default -1
+    help
+        The button connects the pin to ground.
+
+config OPENHASP_BUTTON_PRESS
+    int "GPIO of the button that presses the first control of the page (-1: none)"
+    range -1 54
+    default -1
+    help
+        Presses the first button, checkbox or switch of the page on the display,
+        with the same events as a touch. The button connects the pin to ground.
+
 config OPENHASP_MOODLIGHT
     bool "RGB LED on three PWM pins (moodlight)"
     default n

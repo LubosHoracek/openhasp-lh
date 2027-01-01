@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# LilyGO TTGO T-Display (16 MB flash)
+#   ./build_ttgo                 build only
+#   ./build_ttgo flash           build and flash
+#   ./build_ttgo flash monitor   build, flash and show the log
+# Another port: PORT=/dev/ttyACM1 ./build_ttgo flash
+export PRESET=ttgo-t-display-16mb
+export PORT="${PORT:-/dev/ttyACM0}"
+export BSP_VENDOR=ttgo
+export BSP_BOARD=ttgo_t_display
+unset BSP_AMEND
+exec "$(dirname "$(readlink -f "$0")")/tools/build_board.sh" "$@"

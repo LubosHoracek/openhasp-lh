@@ -29,6 +29,7 @@ latest lvgl library
 - Wireless-Tag WT32-SC01 Plus (@fvanroie)
 - [ESP32s3 Touch Lcd 7"](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s3_touch_lcd_7/) (@LubosHoracek)
 - [Sunton ESP32-3248S035R (3.5\" 480x320, resistive touch) - 4MB](https://esp3d.io/esp3d-tft/version_1x/hardware/esp32/sunton-35-3248/) (@LubosHoracek)
+- [LilyGO TTGO T-Display (1.14\" 240x135, no touch) - 16MB](https://github.com/Xinyuan-LilyGO/TTGO-T-Display) (@LubosHoracek)
 
 ## MQTT commands
 
@@ -47,6 +48,19 @@ An empty payload of `backlight`, `idle`, `moodlight` or `page` only asks for the
 A brightness without a state does not light up a dark display. It is not stored; the start-up value is set in the web UI.
 
 The display dims after 60 s and switches off after 120 s without a touch (web UI, section Display).
+On a board without a touch it stays on unless you set the times yourself; then only MQTT or a
+hardware button lights it up again.
+
+### Hardware buttons
+
+Boards without a touch can have two buttons (menuconfig, "openHASP Board Configuration"). On the LilyGO TTGO T-Display:
+
+| Button | Function |
+|---|---|
+| GPIO 0 | shows the next page, after the last one the first |
+| GPIO 35 | presses the first `btn`, `checkbox` or `switch` of the page (order of `pages.jsonl`), same events as a touch |
+
+On a dark display a button only lights it up. Hidden and disabled objects are skipped, objects on page 0 are not used.
 Touching the dark display only lights it up. Boards whose backlight cannot be dimmed only switch it on and off.
 
 `moodlight` is the RGB LED of the board (Sunton ESP32-3248S035R). It is off after start-up, and a color without a

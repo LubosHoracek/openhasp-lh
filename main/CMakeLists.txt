@@ -4,13 +4,16 @@ idf_component_register(
         "main.cpp"
         "splash.cpp"
         "backlight.cpp"
+        "buttons.cpp"
         "ch422g.cpp"
         "display_power.cpp"
         "moodlight.cpp"
         "board_lvgl.cpp"
     INCLUDE_DIRS "."
     REQUIRES
+        esp_driver_gpio
         esp_driver_ledc
+        esp_timer
         ft_override
         gen_bmgr_codes
         hasp

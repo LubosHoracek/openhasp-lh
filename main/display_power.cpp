@@ -71,6 +71,12 @@ esp_err_t DisplayPower::set_config(JsonObjectConst obj)
 
 void DisplayPower::begin()
 {
+    // Without a touch the display may have nothing but MQTT to light it up again: by default it stays on
+    if (!lv_indev_get_next(nullptr)) {
+        cfg_dim_after_ = 0;
+        cfg_off_after_ = 0;
+    }
+
     auto load = [&](const char *key, std::atomic<uint32_t> &value) {
         uint32_t stored;
         if (nvs_get_u32(key, stored) == ESP_OK)
@@ -177,6 +183,16 @@ void DisplayPower::wake()
     forced_ = Idle::Off;
     idle_ = Idle::Off;
     apply();
+}
+
+bool DisplayPower::on_button()
+{
+    if (dark()) {
+        wake();
+        return false;
+    }
+    lv_display_trigger_activity(nullptr);
+    return true;
 }
 
 void DisplayPower::on_shield(lv_event_code_t code)
